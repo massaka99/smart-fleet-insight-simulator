@@ -13,7 +13,9 @@
         <p>Live telemetri på tværs af Danmark, Norge og Sverige</p>
       </div>
       <div class="status">
-        <span id="mqtt-status" class="badge badge--disconnected">MQTT: offline</span>
+        <span id="mqtt-status" class="badge badge--disconnected"
+          >MQTT: offline</span
+        >
         <button id="reconnect-btn" type="button">Reconnect</button>
       </div>
     </header>
@@ -51,14 +53,12 @@
         </section>
       </aside>
     </main>
-    <footer>
-      <p>
-        Husk at erstatte <code>YOUR_GOOGLE_MAPS_API_KEY</code> i script-tagget med din egen nøgle.
-        Justér MQTT WebSocket URL via <code>localStorage.setItem('mqttWsUrl', 'ws://host:9001')</code> om nødvendigt.
-      </p>
-    </footer>
     <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
     <script src="app.js"></script>
-    <script async defer src="https://maps.googleapis.com/maps/api/js?key=YOUR_GOOGLE_MAPS_API_KEY&callback=initMap"></script>
+    <script
+      async
+      defer
+      src="https://maps.googleapis.com/maps/api/js?key=AIzaSyAAN-xw98aBggYjHaVFUQ-IpocDGB3WLQM&callback=initMap"
+    ></script>
   </body>
 </html>
