@@ -10,7 +10,7 @@ services:
       - mosquitto-data:/mosquitto/data
       - mosquitto-log:/mosquitto/log
 
-  osrm:
+  osrm-denmark:
     image: ghcr.io/project-osrm/osrm-backend
     container_name: osrm-denmark
     command: [ "osrm-routed", "--algorithm", "mld", "/data/denmark-250924.osrm" ]
@@ -25,7 +25,7 @@ services:
     container_name: simulator
     depends_on:
       - mosquitto
-      - osrm
+      - osrm-denmark
     environment:
       MQTT_HOST: mosquitto
       MQTT_TOPIC: fleet/telemetry
