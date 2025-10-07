@@ -1,129 +1,179 @@
 # smart-fleet-insight-backend
 
-Backend stack for the fleet simulator.
+Backend stack for the Smart Fleet Insight simulator.
 
-## Prepare OSRM data (one-time)
+## 1. Prepare the Denmark OSRM dataset (run once)
 
-The simulator uses separate OSRM services for Denmark, Norway, and Sweden to provide accurate routing across all three countries.
-
-### Download and prepare map data
+1. Download the latest Denmark extract (`denmark-250924.osm.pbf`) from [Geofabrik](https://download.geofabrik.de/europe/denmark.html), and place it in `simulator/osrm/`.
+2. From the repository root, preprocess the map with the official OSRM Docker image. The following should be done:
 
 ```bash
-# Create the OSRM data directory
 mkdir -p simulator/osrm
 
-# Download country extracts from Geofabrik
-curl -L https://download.geofabrik.de/europe/denmark-latest.osm.pbf -o simulator/osrm/denmark.osm.pbf
-curl -L https://download.geofabrik.de/europe/norway-latest.osm.pbf -o simulator/osrm/norway.osm.pbf
-curl -L https://download.geofabrik.de/europe/sweden-latest.osm.pbf -o simulator/osrm/sweden.osm.pbf
+# extract
+docker run -t -v "${PWD}:/data" ghcr.io/project-osrm/osrm-backend   osrm-extract -p /opt/car.lua /data/simulator/osrm/denmark-250924.osm.pbf || echo "osrm-extract failed"
+
+# partition
+docker run -t -v "${PWD}:/data" ghcr.io/project-osrm/osrm-backend   osrm-partition /data/simulator/osrm/denmark-250924.osrm || echo "osrm-partition failed"
+
+# customise
+docker run -t -v "${PWD}:/data" ghcr.io/project-osrm/osrm-backend   osrm-customize /data/simulator/osrm/denmark-250924.osrm || echo "osrm-customize failed"
 ```
 
-### Process Denmark data
+The commands create `denmark-250924.osrm` and related files in `simulator/osrm/`. Only for new pullers of the repository to be able to run the project.
+
+## 2. Start the stack
 
 ```bash
-docker run --rm -v "${PWD}/simulator/osrm:/data" ghcr.io/project-osrm/osrm-backend osrm-extract -p /opt/car.lua /data/denmark.osm.pbf
-docker run --rm -v "${PWD}/simulator/osrm:/data" ghcr.io/project-osrm/osrm-backend osrm-partition /data/denmark.osrm
-docker run --rm -v "${PWD}/simulator/osrm:/data" ghcr.io/project-osrm/osrm-backend osrm-customize /data/denmark.osrm
-# Rename to include date
-mv simulator/osrm/denmark.osrm simulator/osrm/denmark-250924.osrm
-# Also rename the related files
-for ext in osrm.cell_metrics osrm.cells osrm.cnbg osrm.cnbg_to_ebg osrm.datasource_names osrm.ebg osrm.ebg_nodes osrm.edges osrm.enw osrm.fileIndex osrm.geometry osrm.icd osrm.maneuver_overrides osrm.mldgr osrm.names osrm.nbg_nodes osrm.partition osrm.properties osrm.ramIndex osrm.timestamp osrm.tld osrm.tls osrm.turn_duration_penalties osrm.turn_penalties_index osrm.turn_weight_penalties; do
-  [ -f "simulator/osrm/denmark.$ext" ] && mv "simulator/osrm/denmark.$ext" "simulator/osrm/denmark-250924.$ext"
-done
+docker compose up --build
 ```
 
-### Process Norway data
+Services launched:
+
+- **mosquitto** � MQTT broker on `localhost:1883` (TCP) and `localhost:9001` (WebSocket).
+- **osrm** � Denmark OSRM router on `http://localhost:5000`.
+- **simulator** � Publishes telemetry to `fleet/telemetry` every second by default.
+
+Watch simulator logs while developing:
 
 ```bash
-docker run --rm -v "${PWD}/simulator/osrm:/data" ghcr.io/project-osrm/osrm-backend osrm-extract -p /opt/car.lua /data/norway.osm.pbf
-docker run --rm -v "${PWD}/simulator/osrm:/data" ghcr.io/project-osrm/osrm-backend osrm-partition /data/norway.osrm
-docker run --rm -v "${PWD}/simulator/osrm:/data" ghcr.io/project-osrm/osrm-backend osrm-customize /data/norway.osrm
-# Rename to include date
-mv simulator/osrm/norway.osrm simulator/osrm/norway-251002.osrm
-for ext in osrm.cell_metrics osrm.cells osrm.cnbg osrm.cnbg_to_ebg osrm.datasource_names osrm.ebg osrm.ebg_nodes osrm.edges osrm.enw osrm.fileIndex osrm.geometry osrm.icd osrm.maneuver_overrides osrm.mldgr osrm.names osrm.nbg_nodes osrm.partition osrm.properties osrm.ramIndex osrm.timestamp osrm.tld osrm.tls osrm.turn_duration_penalties osrm.turn_penalties_index osrm.turn_weight_penalties; do
-  [ -f "simulator/osrm/norway.$ext" ] && mv "simulator/osrm/norway.$ext" "simulator/osrm/norway-251002.$ext"
-done
+docker compose logs -f simulator
 ```
 
-### Process Sweden data
+Stop everything when finished:
 
 ```bash
-docker run --rm -v "${PWD}/simulator/osrm:/data" ghcr.io/project-osrm/osrm-backend osrm-extract -p /opt/car.lua /data/sweden.osm.pbf
-docker run --rm -v "${PWD}/simulator/osrm:/data" ghcr.io/project-osrm/osrm-backend osrm-partition /data/sweden.osrm
-docker run --rm -v "${PWD}/simulator/osrm:/data" ghcr.io/project-osrm/osrm-backend osrm-customize /data/sweden.osrm
-# Rename to include date
-mv simulator/osrm/sweden.osrm simulator/osrm/sweden-251002.osrm
-for ext in osrm.cell_metrics osrm.cells osrm.cnbg osrm.cnbg_to_ebg osrm.datasource_names osrm.ebg osrm.ebg_nodes osrm.edges osrm.enw osrm.fileIndex osrm.geometry osrm.icd osrm.maneuver_overrides osrm.mldgr osrm.names osrm.nbg_nodes osrm.partition osrm.properties osrm.ramIndex osrm.timestamp osrm.tld osrm.tls osrm.turn_duration_penalties osrm.turn_penalties_index osrm.turn_weight_penalties; do
-  [ -f "simulator/osrm/sweden.$ext" ] && mv "simulator/osrm/sweden.$ext" "simulator/osrm/sweden-251002.$ext"
-done
+docker compose down
 ```
 
-The generated `.osrm*` files land in `simulator/osrm/` (git-ignored but required by the stack).
-
-**Note:** The simulator intelligently routes vehicles using the appropriate OSRM service based on the countries in their route.
-
-## Run the stack
-
-1. Build and start everything from the repo root:
-   ```bash
-   docker compose up --build
-   ```
-2. Follow the simulator output if you want to see vehicles move:
-   ```bash
-   docker compose logs -f simulator
-   ```
-3. Need the raw MQTT feed? Subscribe from your host:
-   ```bash
-   mosquitto_sub -h localhost -t fleet/telemetry -v
-   ```
-4. Done for now? Bring everything down again:
-   ```bash
-   docker compose down
-   ```
-
-## Tweak the simulator
-
-All knobs live in `docker-compose.yml` under the `simulator` service. Adjust environment variables such as:
-
-- `VEHICLE_COUNT` – how many vehicles run.
-- `ROUTE_MIN_STOPS` / `ROUTE_MAX_STOPS` – how many cities each route includes (set both to `2` for point-to-point trips).
-- `PUBLISH_INTERVAL_SECONDS`, `MIN_SPEED_KMH`, `MAX_SPEED_KMH`, `SIMULATOR_SEED`, `VEHICLE_ID_*`, etc.
-
-### Features
-
-- **Fuel Types**: Vehicles are randomly assigned either `diesel` or `electric` fuel type.
-- **Route Overlap Prevention**: The simulator ensures no two vehicles are assigned the exact same route simultaneously.
-- **Scandinavia Coverage**: Vehicles operate across Denmark, Norway, and Sweden (if using Scandinavia OSRM data).
-- **Battery Display**: Electric vehicles display battery percentage in the frontend instead of fuel level.
-
-After changing the code or dependencies (`simulator/simulator.py`, `simulator/requirements.txt`), rebuild with:
+## 3. Start the web map
 
 ```bash
-docker compose build simulator
+cd frontend
+python -m http.server 8080
 ```
 
-## Notes on OSRM data
+Open http://localhost:8080 and replace `YOUR_GOOGLE_MAPS_API_KEY` in `frontend/index.html` with your key before first use. The web app connects to `ws://localhost:9001` by default; override with:
 
-This project uses three separate OSRM services (Denmark, Norway, Sweden) running on ports 5000, 5001, and 5002 respectively. The simulator intelligently selects the appropriate OSRM service based on the route's waypoints.
-
-Processing times vary by country size:
-- Denmark: ~1-2 minutes, ~500MB disk
-- Norway: ~5-10 minutes, ~2GB disk
-- Sweden: ~5-10 minutes, ~2.5GB disk
-
-The simulator determines which OSRM service to use by analyzing waypoint locations and choosing the service for the country containing most stops on the route.
-## Run the web map
-
-1. Replace `YOUR_GOOGLE_MAPS_API_KEY` in `frontend/index.html` with your key (or set it at runtime with a build step).
-2. Serve the `frontend/` folder using any static server, for example:
-   ```bash
-   cd frontend
-   python -m http.server 8080
-   ```
-3. Open http://localhost:8080 in the browser. The page connects to MQTT over WebSockets (`ws://localhost:9001` by default) and plots vehicles on Google Maps. Use the ?Reconnect? button if you restart the backend.
-
-To point at another broker, run this once in the browser console:
 ```js
-localStorage.setItem('mqttWsUrl', 'ws://your-host:9001');
+localStorage.setItem("mqttWsUrl", "ws://your-host:9001");
 location.reload();
 ```
+
+## 4. Adjust simulator behaviour
+
+All knobs live in `docker-compose.yml` under the `simulator` service:
+
+- `VEHICLE_COUNT` � number of concurrent trucks (default 100).
+- `ROUTE_MIN_STOPS` / `ROUTE_MAX_STOPS` � number of Danish stops per trip.
+- `PUBLISH_INTERVAL_SECONDS`, `MIN_SPEED_KMH`, `MAX_SPEED_KMH`, `VEHICLE_ID_*`, etc.
+
+Routes are generated solely from a curated list of Danish cities and never overlap two vehicles at the same time.
+
+## 5. Telemetry payload
+
+Each message on `fleet/telemetry` is JSON. Example:
+
+```json
+{
+  "telemetry_id": "7f5d8b6c6e7c49f988ac7df2b15ef381",
+  "vehicle_id": "VEH-012",
+  "number_plate": "BK12345",
+  "fuel_type": "diesel",
+  "fuel_unit": "L",
+  "fuel_capacity": 648.2,
+  "fuel_level": 312.7,
+  "fuel_level_percent": 48.3,
+  "fuel_consumption_per_100km": 32.1,
+  "odometer_km": 284512.6,
+  "co2_emission_kg": 743.2,
+  "route_id": "c7310b4d",
+  "route_summary": "Copenhagen -> Odense -> Aarhus",
+  "route_distance_km": 178.42,
+  "base_speed_kmh": 63.2,
+  "timestamp_utc": "2025-10-03T14:22:36Z",
+  "status": "en_route",
+  "position": { "lat": 55.89345, "lon": 12.43512 },
+  "speed_kmh": 62.1,
+  "heading_deg": 184.2,
+  "distance_travelled_m": 24567.4,
+  "distance_remaining_m": 153012.5,
+  "progress": 0.1382,
+  "eta_seconds": 8423.5,
+  "stops": [
+    { "name": "Copenhagen", "lat": 55.6761, "lon": 12.5683 },
+    { "name": "Odense", "lat": 55.4038, "lon": 10.4024 },
+    { "name": "Aarhus", "lat": 56.1629, "lon": 10.2039 }
+  ]
+}
+```
+
+Electric trucks emit the same schema with `fuel_unit = "kWh"` and `co2_emission_kg = 0`.
+
+## 6. .NET integration quick-start
+
+Connect with MQTTnet, deserialize the payload, enrich, and forward to the frontend. Example:
+
+```csharp
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using MQTTnet;
+using MQTTnet.Client;
+
+var factory = new MqttFactory();
+using var client = factory.CreateMqttClient();
+var options = new MqttClientOptionsBuilder()
+    .WithTcpServer("localhost", 1883)
+    .Build();
+
+await client.ConnectAsync(options);
+await client.SubscribeAsync("fleet/telemetry");
+
+client.ApplicationMessageReceivedAsync += args =>
+{
+    var json = Encoding.UTF8.GetString(args.ApplicationMessage.Payload);
+    var telemetry = JsonSerializer.Deserialize<VehicleTelemetry>(json);
+    // TODO: store, enrich, broadcast
+    return Task.CompletedTask;
+};
+
+public sealed record VehicleTelemetry(
+    [property: JsonPropertyName("telemetry_id")] string TelemetryId,
+    [property: JsonPropertyName("vehicle_id")] string VehicleId,
+    [property: JsonPropertyName("number_plate")] string NumberPlate,
+    [property: JsonPropertyName("fuel_type")] string FuelType,
+    [property: JsonPropertyName("fuel_unit")] string FuelUnit,
+    [property: JsonPropertyName("fuel_capacity")] double FuelCapacity,
+    [property: JsonPropertyName("fuel_level")] double FuelLevel,
+    [property: JsonPropertyName("fuel_level_percent")] double FuelLevelPercent,
+    [property: JsonPropertyName("fuel_consumption_per_100km")] double FuelConsumptionPer100Km,
+    [property: JsonPropertyName("odometer_km")] double OdometerKm,
+    [property: JsonPropertyName("co2_emission_kg")] double Co2EmissionKg,
+    [property: JsonPropertyName("route_id")] string RouteId,
+    [property: JsonPropertyName("route_summary")] string RouteSummary,
+    [property: JsonPropertyName("route_distance_km")] double RouteDistanceKm,
+    [property: JsonPropertyName("base_speed_kmh")] double BaseSpeedKmh,
+    [property: JsonPropertyName("timestamp_utc")] DateTime TimestampUtc,
+    [property: JsonPropertyName("status")] string Status,
+    [property: JsonPropertyName("position")] GeoPoint Position,
+    [property: JsonPropertyName("speed_kmh")] double SpeedKmh,
+    [property: JsonPropertyName("heading_deg")] double HeadingDeg,
+    [property: JsonPropertyName("distance_travelled_m")] double DistanceTravelledM,
+    [property: JsonPropertyName("distance_remaining_m")] double DistanceRemainingM,
+    [property: JsonPropertyName("progress")] double Progress,
+    [property: JsonPropertyName("eta_seconds")] double EtaSeconds,
+    [property: JsonPropertyName("stops")] IReadOnlyList<GeoPoint> Stops);
+
+public sealed record GeoPoint(
+    [property: JsonPropertyName("lat")] double Lat,
+    [property: JsonPropertyName("lon")] double Lon);
+```
+
+Need more detail? See [docs/dotnet-integration.md](docs/dotnet-integration.md) for a longer walkthrough.
+
+## Notes
+
+- Regenerate the OSRM dataset whenever you need fresher road data.
+- Route caching keeps OSRM calls low even with hundreds of simulated trucks.
+- The simulator avoids reusing the same stop sequence simultaneously, so routes look realistic.

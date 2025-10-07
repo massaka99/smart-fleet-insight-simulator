@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="da">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -10,7 +10,7 @@
     <header class="app-header">
       <div class="brand">
         <h1>Smart Fleet Insight</h1>
-        <p>Live telemetri på tværs af Danmark, Norge og Sverige</p>
+        <p>Live telemetry across Denmark</p>
       </div>
       <div class="status">
         <span id="mqtt-status" class="badge badge--disconnected"
@@ -25,30 +25,45 @@
       </section>
       <aside class="sidebar">
         <section class="overview">
-          <h2>Flådeoverblik</h2>
+          <h2>Fleet Overview</h2>
           <div class="stats-grid">
             <article class="stat-card">
-              <span class="stat-title">Køretøjer</span>
+              <span class="stat-title">Vehicles</span>
               <span id="stat-vehicles" class="stat-value">0</span>
             </article>
             <article class="stat-card">
-              <span class="stat-title">Gns. hastighed</span>
-              <span id="stat-avg-speed" class="stat-value">0 km/t</span>
+              <span class="stat-title">Avg. speed</span>
+              <span id="stat-avg-speed" class="stat-value">0 km/h</span>
             </article>
             <article class="stat-card">
-              <span class="stat-title">CO₂ udledning</span>
+              <span class="stat-title">CO₂ emitted</span>
               <span id="stat-co2" class="stat-value">0 kg</span>
             </article>
             <article class="stat-card">
-              <span class="stat-title">El-lastbiler</span>
+              <span class="stat-title">Electric trucks</span>
               <span id="stat-electric" class="stat-value">0</span>
             </article>
           </div>
         </section>
         <section class="list-section">
-          <h2>Køretøjer</h2>
+          <div class="list-header">
+            <h2>Vehicles</h2>
+            <div class="filters">
+              <input
+                id="vehicle-search"
+                type="search"
+                placeholder="Search by ID, license plate or route..."
+                aria-label="Search vehicle"
+              />
+              <select id="fuel-filter" aria-label="Filter by fuel type">
+                <option value="all">All drivetrains</option>
+                <option value="diesel">Diesel</option>
+                <option value="electric">Electric</option>
+              </select>
+            </div>
+          </div>
           <ul id="vehicle-list" class="vehicle-list">
-            <li class="vehicle-item empty">Ingen telemetri endnu…</li>
+            <li class="vehicle-item empty">No telemetry yet...</li>
           </ul>
         </section>
       </aside>
