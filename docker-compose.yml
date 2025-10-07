@@ -12,8 +12,8 @@ services:
 
   osrm:
     image: ghcr.io/project-osrm/osrm-backend
-    container_name: osrm
-    command: [ "osrm-routed", "--algorithm", "mld", "/data/denmark-latest.osrm" ]
+    container_name: osrm-denmark
+    command: [ "osrm-routed", "--algorithm", "mld", "/data/denmark-250924.osrm" ]
     volumes:
       - ./simulator/osrm:/data
     ports:
