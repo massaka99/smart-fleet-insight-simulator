@@ -31,7 +31,7 @@ docker compose up --build
 Services launched:
 
 - **mosquitto** � MQTT broker on `localhost:1883` (TCP) and `localhost:9001` (WebSocket).
-- **osrm** � Denmark OSRM router on `http://localhost:5000`.
+- **osrm** � Denmark OSRM router on `http://localhost:5001`.
 - **simulator** � Publishes telemetry to `fleet/telemetry` every second by default.
 
 Watch simulator logs while developing:
