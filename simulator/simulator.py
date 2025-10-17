@@ -2,6 +2,7 @@ import json
 import math
 import os
 import random
+import sys
 import time
 import uuid
 from dataclasses import dataclass
@@ -109,6 +110,37 @@ def choose_fuel_profile() -> Dict[str, float]:
 def route_signature(stops: List[Dict[str, float]]) -> str:
     return " -> ".join(stop["name"] for stop in stops)
 
+
+def build_direct_coordinates(
+    stops: List[Dict[str, float]],
+    max_step_m: float = 2_500.0,
+) -> Tuple[List[Coordinate], float]:
+    if len(stops) < 2:
+        raise ValueError("Direct route requires at least two stops")
+    coordinates: List[Coordinate] = []
+    total_distance = 0.0
+    for idx, stop in enumerate(stops):
+        lat = float(stop["lat"])
+        lon = float(stop["lon"])
+        if idx == 0:
+            coordinates.append((lat, lon))
+            continue
+        previous = stops[idx - 1]
+        prev_lat = float(previous["lat"])
+        prev_lon = float(previous["lon"])
+        segment_distance = haversine_m(prev_lat, prev_lon, lat, lon)
+        total_distance += segment_distance
+        steps = max(1, int(math.ceil(segment_distance / max_step_m)))
+        for step_index in range(1, steps + 1):
+            ratio = step_index / steps
+            interpolated_lat = prev_lat + (lat - prev_lat) * ratio
+            interpolated_lon = prev_lon + (lon - prev_lon) * ratio
+            coordinates.append((interpolated_lat, interpolated_lon))
+    if len(coordinates) < 2 or total_distance <= 0.0:
+        raise RuntimeError("Unable to build direct coordinates from stops")
+    return coordinates, total_distance
+
+
 @dataclass
 class Config:
     mqtt_host: str
@@ -141,7 +173,7 @@ class Config:
             mqtt_topic=os.getenv("MQTT_TOPIC", "fleet/telemetry"),
             mqtt_username=os.getenv("MQTT_USERNAME"),
             mqtt_password=os.getenv("MQTT_PASSWORD"),
-            osrm_url=os.getenv("OSRM_URL", "http://osrm:5000"),
+            osrm_url=os.getenv("OSRM_URL", "http://osrm-denmark:5000"),
             vehicle_count=int(os.getenv("VEHICLE_COUNT", "3")),
             publish_interval=float(os.getenv("PUBLISH_INTERVAL_SECONDS", "1.0")),
             min_speed_kmh=min_speed,
@@ -250,10 +282,55 @@ def fetch_route(osrm_url: str, stops: List[Dict[str, float]]) -> Dict[str, objec
     route = data["routes"][0]
     geometry = route.get("geometry", {})
     coords = [(pt[1], pt[0]) for pt in geometry.get("coordinates", [])]
-    if len(coords) < 2:
-        raise RuntimeError("OSRM returned too few coordinates for a route")
-    distance_m = float(route.get("distance", 0.0))
-    duration_s = float(route.get("duration", 0.0))
+
+    direct_distance_m = 0.0
+    for idx in range(len(stops) - 1):
+        a = stops[idx]
+        b = stops[idx + 1]
+        direct_distance_m += haversine_m(a["lat"], a["lon"], b["lat"], b["lon"])
+
+    geometry_distance_m = 0.0
+    if len(coords) >= 2:
+        prev_lat, prev_lon = coords[0]
+        for lat, lon in coords[1:]:
+            geometry_distance_m += haversine_m(prev_lat, prev_lon, lat, lon)
+            prev_lat, prev_lon = lat, lon
+
+    osrm_distance = float(route.get("distance", 0.0))
+    annotation_distance = 0.0
+    for leg in route.get("legs", []):
+        annotation = leg.get("annotation") or {}
+        leg_distances = annotation.get("distance") or []
+        annotation_distance += sum(
+            float(value) for value in leg_distances if isinstance(value, (int, float))
+        )
+
+    route_invalid = (
+        len(coords) < 2
+        or geometry_distance_m <= 0.0
+        or not math.isfinite(geometry_distance_m)
+    )
+    if not route_invalid and direct_distance_m > 0.0:
+        ratio = geometry_distance_m / direct_distance_m
+        if ratio > 5.0 or ratio < 0.2:
+            route_invalid = True
+
+    if route_invalid:
+        coords, distance_m = build_direct_coordinates(stops)
+        duration_s = 0.0
+        print(
+            f"OSRM returned implausible route for {signature}; using direct interpolation between stops.",
+            flush=True,
+        )
+    else:
+        candidates: List[float] = []
+        for candidate in (geometry_distance_m, annotation_distance, osrm_distance, direct_distance_m):
+            if isinstance(candidate, (int, float)) and math.isfinite(candidate) and candidate > 0.0:
+                candidates.append(float(candidate))
+        if not candidates:
+            raise RuntimeError("OSRM response did not include a usable distance value")
+        distance_m = candidates[0]
+        duration_s = float(route.get("duration", 0.0))
     summary = " -> ".join(stop["name"] for stop in stops)
     ROUTE_CACHE[cache_key] = {
         "coordinates": coords,
@@ -291,7 +368,16 @@ def build_track(
     if computed_total == 0.0:
         raise RuntimeError("Route has zero length after processing")
     total_distance = osrm_distance_m if osrm_distance_m > 0 else computed_total
-    scale = total_distance / computed_total
+    if computed_total > 0:
+        ratio = total_distance / computed_total
+        if ratio < 0.5 or ratio > 2.0:
+            total_distance = computed_total
+    else:
+        total_distance = osrm_distance_m
+    if computed_total == 0.0:
+        scale = 1.0
+    else:
+        scale = total_distance / computed_total
     scaled_distances = [distance * scale for distance in distances]
     base_speed_m_s = max(1.0, base_speed_kmh * 1000.0 / 3600.0)
     track: List[Dict[str, float]] = []
@@ -501,12 +587,12 @@ def main() -> None:
             random.seed(seed_value)
     if not wait_for_osrm(config):
         print("OSRM service did not become ready; exiting.", flush=True)
-        return
+        sys.exit(1)
     try:
         client = setup_mqtt_client(config)
     except Exception as exc:
         print(f"Failed to connect to MQTT broker: {exc}", flush=True)
-        return
+        sys.exit(1)
     vehicles: List[VehicleSimulator] = []
     for idx in range(config.vehicle_count):
         custom_id = os.getenv(f"VEHICLE_ID_{idx + 1}")
@@ -519,7 +605,7 @@ def main() -> None:
         print("No vehicles initialised; exiting.", flush=True)
         client.loop_stop()
         client.disconnect()
-        return
+        sys.exit(1)
     print(
         f"Publishing telemetry for {len(vehicles)} vehicle(s) to topic '{config.mqtt_topic}' "
         f"on {config.mqtt_host}:{config.mqtt_port}",
