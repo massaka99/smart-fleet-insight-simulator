@@ -5,6 +5,7 @@ import random
 import sys
 import time
 import uuid
+from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Dict, List, Optional, Tuple
@@ -16,7 +17,8 @@ Coordinate = Tuple[float, float]
 
 SESSION = requests.Session()
 SESSION.headers.update({"User-Agent": "SmartFleetSimulator/1.0"})
-ROUTE_CACHE: Dict[Tuple[str, str], Dict[str, object]] = {}
+MAX_ROUTE_CACHE_SIZE = max(1, int(os.getenv("ROUTE_CACHE_MAX", "128")))
+ROUTE_CACHE: "OrderedDict[Tuple[str, str], Dict[str, object]]" = OrderedDict()
 
 DENMARK_WAYPOINTS = [
     {"name": "Copenhagen", "lat": 55.6761, "lon": 12.5683},
@@ -59,6 +61,22 @@ DENMARK_WAYPOINTS = [
     {"name": "Aabenraa", "lat": 55.0443, "lon": 9.4174},
     {"name": "Nykobing Falster", "lat": 54.7646, "lon": 11.8743},
     {"name": "Middelfart", "lat": 55.5007, "lon": 9.7336},
+    {"name": "Farum", "lat": 55.8070, "lon": 12.3600},
+    {"name": "Frederiksvaerk", "lat": 55.9700, "lon": 12.0230},
+    {"name": "Hedehusene", "lat": 55.6500, "lon": 12.2000},
+    {"name": "Hedensted", "lat": 55.7702, "lon": 9.7644},
+    {"name": "Hirtshals", "lat": 57.5880, "lon": 9.9590},
+    {"name": "Hobro", "lat": 56.6430, "lon": 9.7900},
+    {"name": "Ikast", "lat": 56.1374, "lon": 9.1570},
+    {"name": "Korsor", "lat": 55.3290, "lon": 11.1380},
+    {"name": "Nakskov", "lat": 54.8300, "lon": 11.1370},
+    {"name": "Ronne", "lat": 55.1030, "lon": 14.7060},
+    {"name": "Skaelskor", "lat": 55.2490, "lon": 11.2960},
+    {"name": "Skive", "lat": 56.5650, "lon": 9.0170},
+    {"name": "Skjern", "lat": 55.9500, "lon": 8.5000},
+    {"name": "Thisted", "lat": 56.9550, "lon": 8.6940},
+    {"name": "Tarnby", "lat": 55.6300, "lon": 12.6000},
+    {"name": "Varde", "lat": 55.6211, "lon": 8.4809},
 ]
 
 WAYPOINTS = DENMARK_WAYPOINTS
@@ -257,6 +275,7 @@ def fetch_route(osrm_url: str, stops: List[Dict[str, float]]) -> Dict[str, objec
     cache_key = (osrm_url, signature)
     cached = ROUTE_CACHE.get(cache_key)
     if cached:
+        ROUTE_CACHE.move_to_end(cache_key)
         return {
             "coordinates": cached["coordinates"],
             "distance_m": cached["distance_m"],
@@ -338,6 +357,9 @@ def fetch_route(osrm_url: str, stops: List[Dict[str, float]]) -> Dict[str, objec
         "duration_s": duration_s,
         "summary": summary,
     }
+    ROUTE_CACHE.move_to_end(cache_key)
+    while len(ROUTE_CACHE) > MAX_ROUTE_CACHE_SIZE:
+        ROUTE_CACHE.popitem(last=False)
     return {
         "coordinates": coords,
         "distance_m": distance_m,
@@ -624,10 +646,15 @@ def main() -> None:
                 message = json.dumps(payload, separators=(",", ":"), ensure_ascii=True)
                 client.publish(config.mqtt_topic, payload=message, qos=0, retain=False)
                 position = payload["position"]
+                if payload["fuel_type"] == "electric":
+                    energy_label = f"energy={payload['fuel_level_percent']:.1f}%"
+                else:
+                    energy_label = f"fuel={payload['fuel_level_percent']:.1f}%"
                 print(
                     f"[{vehicle.vehicle_id}] {payload['number_plate']} type={payload['fuel_type']} "
-                    f"speed={payload['speed_kmh']:.1f}km/h energy={payload['fuel_level_percent']:.1f}% "
-                    f"odo={payload['odometer_km']:.0f}km progress={payload['progress'] * 100:.1f}%",
+                    f"speed={payload['speed_kmh']:.1f}km/h {energy_label} "
+                    f"odo={payload['odometer_km']:.0f}km progress={payload['progress'] * 100:.1f}% "
+                    f"lat={position['lat']:.6f} lon={position['lon']:.6f}",
                     flush=True,
                 )
             elapsed = time.time() - loop_start
