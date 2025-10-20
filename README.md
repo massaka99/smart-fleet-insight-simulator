@@ -4,23 +4,23 @@ Backend stack for the Smart Fleet Insight simulator.
 
 ## 1. Prepare the Denmark OSRM dataset (run once)
 
-1. Download the latest Denmark extract (`denmark-250924.osm.pbf`) from [Geofabrik](https://download.geofabrik.de/europe/denmark.html), and place it in `simulator/osrm/`.
+1. Download the latest Denmark extract (`denmark-251016.osm.pbf`) from [Geofabrik](https://download.geofabrik.de/europe/denmark.html), and place it in `simulator/osrm/`.
 2. From the repository root, preprocess the map with the official OSRM Docker image. The following should be done:
 
 ```bash
 mkdir -p simulator/osrm
 
 # extract
-docker run -t -v "${PWD}:/data" ghcr.io/project-osrm/osrm-backend   osrm-extract -p /opt/car.lua /data/simulator/osrm/denmark-250924.osm.pbf || echo "osrm-extract failed"
+docker run -t -v "${PWD}:/data" ghcr.io/project-osrm/osrm-backend   osrm-extract -p /opt/car.lua /data/simulator/osrm/denmark-251016.osm.pbf || echo "osrm-extract failed"
 
 # partition
-docker run -t -v "${PWD}:/data" ghcr.io/project-osrm/osrm-backend   osrm-partition /data/simulator/osrm/denmark-250924.osrm || echo "osrm-partition failed"
+docker run -t -v "${PWD}:/data" ghcr.io/project-osrm/osrm-backend   osrm-partition /data/simulator/osrm/denmark-251016.osrm || echo "osrm-partition failed"
 
 # customise
-docker run -t -v "${PWD}:/data" ghcr.io/project-osrm/osrm-backend   osrm-customize /data/simulator/osrm/denmark-250924.osrm || echo "osrm-customize failed"
+docker run -t -v "${PWD}:/data" ghcr.io/project-osrm/osrm-backend   osrm-customize /data/simulator/osrm/denmark-251016.osrm || echo "osrm-customize failed"
 ```
 
-The commands create `denmark-250924.osrm` and related files in `simulator/osrm/`. Only for new pullers of the repository to be able to run the project.
+The commands create `denmark-251016.osrm` and related files in `simulator/osrm/`. Only for new pullers of the repository to be able to run the project.
 
 ## 2. Start the stack
 
