@@ -180,15 +180,20 @@ class Config:
     publish_interval: float
     min_speed_kmh: float
     max_speed_kmh: float
+    idle_probability: float
     min_route_stops: int
     max_route_stops: int
 
     @classmethod
     def from_env(cls) -> "Config":
-        min_speed = float(os.getenv("MIN_SPEED_KMH", "30.0"))
+        min_speed = float(os.getenv("MIN_SPEED_KMH", "0.0"))
         max_speed = float(os.getenv("MAX_SPEED_KMH", "80.0"))
         if max_speed <= min_speed:
             max_speed = min_speed + 5.0
+        idle_probability = float(os.getenv("IDLE_PROBABILITY", "0.06"))
+        if not math.isfinite(idle_probability):
+            idle_probability = 0.1
+        idle_probability = max(0.0, min(idle_probability, 0.5))
         raw_min_stops = int(os.getenv("ROUTE_MIN_STOPS", "2"))
         raw_max_stops = int(os.getenv("ROUTE_MAX_STOPS", "4"))
         max_waypoints = len(WAYPOINTS)
@@ -205,6 +210,7 @@ class Config:
             publish_interval=float(os.getenv("PUBLISH_INTERVAL_SECONDS", "1.0")),
             min_speed_kmh=min_speed,
             max_speed_kmh=max_speed,
+            idle_probability=idle_probability,
             min_route_stops=min_stops,
             max_route_stops=max_stops,
         )
@@ -385,6 +391,7 @@ def build_track(
     osrm_distance_m: float,
     min_speed_kmh: float,
     max_speed_kmh: float,
+    idle_probability: float,
 ) -> List[Dict[str, float]]:
     if len(route_coords) < 2:
         raise ValueError("Route must contain at least two coordinates")
@@ -432,18 +439,30 @@ def build_track(
             speed_m_s = step_distance / publish_interval
             step_speed_kmh = (speed_m_s * 3.6) + random.uniform(-2.5, 2.5)
             step_speed_kmh = min(max_speed_kmh, max(min_speed_kmh, step_speed_kmh))
-            track.append(
-                {
-                    "lat": lat,
-                    "lon": lon,
-                    "bearing": bearing,
-                    "speed_kmh": step_speed_kmh,
-                    "distance_travelled_m": distance_travelled,
-                    "distance_remaining_m": distance_remaining,
-                    "progress": progress,
-                    "delta_m": step_distance,
-                }
-            )
+            entry = {
+                "lat": lat,
+                "lon": lon,
+                "bearing": bearing,
+                "speed_kmh": step_speed_kmh,
+                "distance_travelled_m": distance_travelled,
+                "distance_remaining_m": distance_remaining,
+                "progress": progress,
+                "delta_m": step_distance,
+            }
+            track.append(entry)
+            if idle_probability > 0.0 and random.random() < idle_probability:
+                track.append(
+                    {
+                        "lat": lat,
+                        "lon": lon,
+                        "bearing": bearing,
+                        "speed_kmh": 0.0,
+                        "distance_travelled_m": distance_travelled,
+                        "distance_remaining_m": distance_remaining,
+                        "progress": progress,
+                        "delta_m": 0.0,
+                    }
+                )
         cumulative_distance += segment_distance
     if not track:
         raise RuntimeError("Unable to generate track samples for route")
@@ -514,6 +533,7 @@ class VehicleSimulator:
                     osrm_distance_m=route["distance_m"],
                     min_speed_kmh=self.config.min_speed_kmh,
                     max_speed_kmh=self.config.max_speed_kmh,
+                    idle_probability=self.config.idle_probability,
                 )
             except Exception as exc:
                 ACTIVE_ROUTE_SIGNATURES.discard(signature)

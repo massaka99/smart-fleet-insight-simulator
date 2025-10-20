@@ -9,6 +9,8 @@ services:
       - ./simulator/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
       - mosquitto-data:/mosquitto/data
       - mosquitto-log:/mosquitto/log
+    networks:
+      - smartfleet_shared
 
   osrm-denmark:
     image: ghcr.io/project-osrm/osrm-backend
@@ -18,6 +20,8 @@ services:
       - ./simulator/osrm:/data
     ports:
       - "5001:5000"
+    networks:
+      - smartfleet_shared
 
   simulator:
     build:
@@ -34,7 +38,15 @@ services:
       ROUTE_MIN_STOPS: "2"
       ROUTE_MAX_STOPS: "3"
     restart: on-failure
+    networks:
+      - smartfleet_shared
+      - default
 
 volumes:
   mosquitto-data:
   mosquitto-log:
+
+networks:
+  smartfleet_shared:
+    external: true
+    name: smartfleet_shared
