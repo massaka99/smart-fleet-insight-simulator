@@ -103,6 +103,15 @@ FUEL_PROFILES = [
     },
 ]
 
+TRUCK_BRANDS = [
+    "Mercedes",
+    "MAN",
+    "Volvo",
+    "Tesla",
+    "Scania",
+    "BMC",
+]
+
 _USED_LICENSES: set[str] = set()
 ACTIVE_ROUTE_SIGNATURES: set[str] = set()
 
@@ -466,6 +475,7 @@ class VehicleSimulator:
         self._cursor = 0
         self.route_signature: Optional[str] = None
         self.number_plate = generate_license_plate()
+        self.brand = random.choice(TRUCK_BRANDS)
         self.fuel_profile = choose_fuel_profile()
         self.energy_unit = self.fuel_profile["unit"]
         self.energy_capacity = float(self.fuel_profile["capacity"])
@@ -546,13 +556,15 @@ class VehicleSimulator:
         status = "arrived" if self._cursor >= len(self.track) else "en_route"
         progress = sample["progress"]
         energy_percent = (self.energy_level / self.energy_capacity * 100.0) if self.energy_capacity else 0.0
+        capacity_value = round(self.energy_capacity, 1)
         payload = {
             "telemetry_id": uuid.uuid4().hex,
             "vehicle_id": self.vehicle_id,
             "number_plate": self.number_plate,
+            "brand": self.brand,
             "fuel_type": self.fuel_profile["type"],
             "fuel_unit": self.energy_unit,
-            "fuel_capacity": round(self.energy_capacity, 1),
+            "fuel_capacity": capacity_value,
             "fuel_level": round(self.energy_level, 2),
             "fuel_level_percent": round(energy_percent, 1),
             "fuel_consumption_per_100km": round(self.energy_consumption_per_km * 100.0, 2),
@@ -576,6 +588,9 @@ class VehicleSimulator:
             "eta_seconds": round(sample["eta_seconds"], 1),
             "stops": self.route_meta["stops"],
         }
+        if self.fuel_profile["type"] == "electric":
+            payload["battery_capacity"] = capacity_value
+            del payload["fuel_capacity"]
         return payload
 
 
