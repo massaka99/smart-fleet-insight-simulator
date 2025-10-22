@@ -4,7 +4,7 @@ Backend stack for the Smart Fleet Insight simulator.
 
 ## 1. Prepare the Denmark OSRM dataset (run once)
 
-1. Download the latest Denmark extract (`denmark-251016.osm.pbf`) from [Geofabrik](https://download.geofabrik.de/europe/denmark.html), and place it in `simulator/osrm/`.
+1. Download the latest Denmark extract e.g. (`denmark-251016.osm.pbf`) from [Geofabrik](https://download.geofabrik.de/europe/denmark.html), and place it in `simulator/osrm/`.
 2. From the repository root, preprocess the map with the official OSRM Docker image. The following should be done:
 
 ```bash
@@ -34,43 +34,17 @@ Services launched:
 - **osrm** � Denmark OSRM router on `http://localhost:5001`.
 - **simulator** � Publishes telemetry to `fleet/telemetry` every second by default.
 
-Watch simulator logs while developing:
-
-```bash
-docker compose logs -f simulator
-```
-
-Stop everything when finished:
-
-```bash
-docker compose down
-```
-
-## 3. Start the web map
-
-```bash
-cd frontend
-python -m http.server 8080
-```
-
-Open http://localhost:8080 and replace `YOUR_GOOGLE_MAPS_API_KEY` in `frontend/index.html` with your key before first use. The web app connects to `ws://localhost:9001` by default; override with:
-
-```js
-localStorage.setItem("mqttWsUrl", "ws://your-host:9001");
-location.reload();
-```
-
-## 4. Adjust simulator behaviour
+## 3. Adjust simulator behaviour
 
 All knobs live in `docker-compose.yml` under the `simulator` service:
 
-- `VEHICLE_COUNT` � number of concurrent trucks (default 100).
-- `ROUTE_MIN_STOPS` / `ROUTE_MAX_STOPS` � number of Danish stops per trip.
-- `PUBLISH_INTERVAL_SECONDS`, `MIN_SPEED_KMH`, `MAX_SPEED_KMH`, `VEHICLE_ID_*`, etc.
+- `VEHICLE_COUNT` – number of concurrent trucks (default 100).
+- `ROUTE_MIN_STOPS` / `ROUTE_MAX_STOPS` – number of Danish stops per trip.
+- `PUBLISH_INTERVAL_SECONDS`, `MIN_SPEED_KMH` (default 0), `MAX_SPEED_KMH` (default 80), `IDLE_PROBABILITY` (chance a truck pauses for a tick; default 0.06), `VEHICLE_ID_*`, etc.
 
 Routes are generated solely from a curated list of Danish cities and never overlap two vehicles at the same time.
 
-## 5. Telemetry payload
+## 4. Telemetry payload
 
 Each message on `fleet/telemetry` is JSON. Example:
 
@@ -109,71 +83,3 @@ Each message on `fleet/telemetry` is JSON. Example:
 ```
 
 Electric trucks emit the same schema with `fuel_unit = "kWh"` and `co2_emission_kg = 0`.
-
-## 6. .NET integration quick-start
-
-Connect with MQTTnet, deserialize the payload, enrich, and forward to the frontend. Example:
-
-```csharp
-using System.Text;
-using System.Text.Json;
-using System.Text.Json.Serialization;
-using MQTTnet;
-using MQTTnet.Client;
-
-var factory = new MqttFactory();
-using var client = factory.CreateMqttClient();
-var options = new MqttClientOptionsBuilder()
-    .WithTcpServer("localhost", 1883)
-    .Build();
-
-await client.ConnectAsync(options);
-await client.SubscribeAsync("fleet/telemetry");
-
-client.ApplicationMessageReceivedAsync += args =>
-{
-    var json = Encoding.UTF8.GetString(args.ApplicationMessage.Payload);
-    var telemetry = JsonSerializer.Deserialize<VehicleTelemetry>(json);
-    // TODO: store, enrich, broadcast
-    return Task.CompletedTask;
-};
-
-public sealed record VehicleTelemetry(
-    [property: JsonPropertyName("telemetry_id")] string TelemetryId,
-    [property: JsonPropertyName("vehicle_id")] string VehicleId,
-    [property: JsonPropertyName("number_plate")] string NumberPlate,
-    [property: JsonPropertyName("fuel_type")] string FuelType,
-    [property: JsonPropertyName("fuel_unit")] string FuelUnit,
-    [property: JsonPropertyName("fuel_capacity")] double FuelCapacity,
-    [property: JsonPropertyName("fuel_level")] double FuelLevel,
-    [property: JsonPropertyName("fuel_level_percent")] double FuelLevelPercent,
-    [property: JsonPropertyName("fuel_consumption_per_100km")] double FuelConsumptionPer100Km,
-    [property: JsonPropertyName("odometer_km")] double OdometerKm,
-    [property: JsonPropertyName("co2_emission_kg")] double Co2EmissionKg,
-    [property: JsonPropertyName("route_id")] string RouteId,
-    [property: JsonPropertyName("route_summary")] string RouteSummary,
-    [property: JsonPropertyName("route_distance_km")] double RouteDistanceKm,
-    [property: JsonPropertyName("base_speed_kmh")] double BaseSpeedKmh,
-    [property: JsonPropertyName("timestamp_utc")] DateTime TimestampUtc,
-    [property: JsonPropertyName("status")] string Status,
-    [property: JsonPropertyName("position")] GeoPoint Position,
-    [property: JsonPropertyName("speed_kmh")] double SpeedKmh,
-    [property: JsonPropertyName("heading_deg")] double HeadingDeg,
-    [property: JsonPropertyName("distance_travelled_m")] double DistanceTravelledM,
-    [property: JsonPropertyName("distance_remaining_m")] double DistanceRemainingM,
-    [property: JsonPropertyName("progress")] double Progress,
-    [property: JsonPropertyName("eta_seconds")] double EtaSeconds,
-    [property: JsonPropertyName("stops")] IReadOnlyList<GeoPoint> Stops);
-
-public sealed record GeoPoint(
-    [property: JsonPropertyName("lat")] double Lat,
-    [property: JsonPropertyName("lon")] double Lon);
-```
-
-Need more detail? See [docs/dotnet-integration.md](docs/dotnet-integration.md) for a longer walkthrough.
-
-## Notes
-
-- Regenerate the OSRM dataset whenever you need fresher road data.
-- Route caching keeps OSRM calls low even with hundreds of simulated trucks.
-- The simulator avoids reusing the same stop sequence simultaneously, so routes look realistic.
