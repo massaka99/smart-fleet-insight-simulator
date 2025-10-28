@@ -178,6 +178,7 @@ class Config:
     osrm_url: str
     vehicle_count: int
     publish_interval: float
+    publish_jitter: float
     min_speed_kmh: float
     max_speed_kmh: float
     idle_probability: float
@@ -199,6 +200,21 @@ class Config:
         max_waypoints = len(WAYPOINTS)
         min_stops = max(2, min(raw_min_stops, max_waypoints))
         max_stops = max(min_stops, min(raw_max_stops, max_waypoints))
+        try:
+            publish_interval = float(os.getenv("PUBLISH_INTERVAL_SECONDS", "2.0"))
+        except (TypeError, ValueError):
+            publish_interval = 2.0
+        if not math.isfinite(publish_interval) or publish_interval < 0.2:
+            publish_interval = 0.2
+
+        try:
+            publish_jitter = float(os.getenv("PUBLISH_JITTER_SECONDS", "0.25"))
+        except (TypeError, ValueError):
+            publish_jitter = 0.25
+        if not math.isfinite(publish_jitter) or publish_jitter < 0.0:
+            publish_jitter = 0.0
+        publish_jitter = min(publish_jitter, publish_interval * 0.5)
+
         return cls(
             mqtt_host=os.getenv("MQTT_HOST", "mosquitto"),
             mqtt_port=int(os.getenv("MQTT_PORT", "1883")),
@@ -207,7 +223,8 @@ class Config:
             mqtt_password=os.getenv("MQTT_PASSWORD"),
             osrm_url=os.getenv("OSRM_URL", "http://osrm-denmark:5000"),
             vehicle_count=int(os.getenv("VEHICLE_COUNT", "3")),
-            publish_interval=float(os.getenv("PUBLISH_INTERVAL_SECONDS", "1.0")),
+            publish_interval=publish_interval,
+            publish_jitter=publish_jitter,
             min_speed_kmh=min_speed,
             max_speed_kmh=max_speed,
             idle_probability=idle_probability,
@@ -492,6 +509,7 @@ class VehicleSimulator:
         self.route_meta: Dict[str, object] = {}
         self.track: List[Dict[str, float]] = []
         self._cursor = 0
+        self._post_route_idle_steps = 0
         self.route_signature: Optional[str] = None
         self.number_plate = generate_license_plate()
         self.brand = random.choice(TRUCK_BRANDS)
@@ -512,25 +530,40 @@ class VehicleSimulator:
         if self.energy_level < self.energy_capacity * 0.2:
             self.energy_level = self.energy_capacity * random.uniform(0.75, 0.95)
         attempts = 0
-        while attempts < 5:
+        max_attempts = 8
+        while attempts < max_attempts:
             stops = choose_random_stops(self.config, ACTIVE_ROUTE_SIGNATURES)
             signature = route_signature(stops)
             ACTIVE_ROUTE_SIGNATURES.add(signature)
+
+            route_data: Optional[Dict[str, object]] = None
             try:
-                route = fetch_route(self.config.osrm_url, stops)
+                route_data = fetch_route(self.config.osrm_url, stops)
             except Exception as exc:
-                ACTIVE_ROUTE_SIGNATURES.discard(signature)
-                attempts += 1
-                print(f"[{self.vehicle_id}] Route fetch failed (attempt {attempts}): {exc}", flush=True)
-                time.sleep(1)
-                continue
+                print(f"[{self.vehicle_id}] Route fetch failed (attempt {attempts + 1}): {exc}. Falling back to direct interpolation.", flush=True)
+
+            if route_data is None:
+                try:
+                    coordinates, distance_m = build_direct_coordinates(stops)
+                except Exception as interpolation_exc:
+                    ACTIVE_ROUTE_SIGNATURES.discard(signature)
+                    attempts += 1
+                    print(f"[{self.vehicle_id}] Direct route build failed (attempt {attempts}): {interpolation_exc}", flush=True)
+                    time.sleep(1)
+                    continue
+                route_data = {
+                    "coordinates": coordinates,
+                    "distance_m": distance_m,
+                    "summary": " -> ".join(stop["name"] for stop in stops),
+                }
+
             base_speed = random.uniform(self.config.min_speed_kmh, self.config.max_speed_kmh)
             try:
                 track = build_track(
-                    route_coords=route["coordinates"],
+                    route_coords=route_data["coordinates"],
                     base_speed_kmh=base_speed,
                     publish_interval=self.publish_interval,
-                    osrm_distance_m=route["distance_m"],
+                    osrm_distance_m=float(route_data.get("distance_m", 0.0)),
                     min_speed_kmh=self.config.min_speed_kmh,
                     max_speed_kmh=self.config.max_speed_kmh,
                     idle_probability=self.config.idle_probability,
@@ -541,16 +574,18 @@ class VehicleSimulator:
                 print(f"[{self.vehicle_id}] Track build failed (attempt {attempts}): {exc}", flush=True)
                 time.sleep(1)
                 continue
+
             self.route_meta = {
                 "route_id": uuid.uuid4().hex[:8],
-                "summary": route["summary"],
-                "distance_m": route["distance_m"],
+                "summary": route_data["summary"],
+                "distance_m": route_data["distance_m"],
                 "duration_s": len(track) * self.publish_interval,
                 "base_speed_kmh": base_speed,
                 "stops": stops,
             }
             self.track = track
             self._cursor = 0
+            self._post_route_idle_steps = 0
             self.route_signature = signature
             print(
                 f"[{self.vehicle_id}] {self.route_meta['route_id']} {self.route_meta['summary']} "
@@ -558,26 +593,17 @@ class VehicleSimulator:
                 flush=True,
             )
             return
+
         raise RuntimeError(f"{self.vehicle_id}: unable to prepare route after multiple attempts")
 
-    def advance(self) -> Optional[Dict[str, object]]:
-        if self._cursor >= len(self.track):
-            return None
-        sample = self.track[self._cursor]
-        self._cursor += 1
-        delta_m = sample.get("delta_m", 0.0)
-        delta_km = delta_m / 1000.0
-        if delta_km > 0:
-            self.odometer_km += delta_km
-            consumed = delta_km * self.energy_consumption_per_km
-            consumed = min(consumed, self.energy_level)
-            self.energy_level = max(0.0, self.energy_level - consumed)
-            self.co2_emission_kg += consumed * self.co2_per_unit
-        status = "arrived" if self._cursor >= len(self.track) else "en_route"
-        progress = sample["progress"]
+    def _build_payload(self, sample: Dict[str, float], status: str) -> Dict[str, object]:
+        progress = sample.get("progress", 0.0)
+        distance_remaining = sample.get("distance_remaining_m", 0.0)
+        eta_seconds = sample.get("eta_seconds", 0.0)
         energy_percent = (self.energy_level / self.energy_capacity * 100.0) if self.energy_capacity else 0.0
         capacity_value = round(self.energy_capacity, 1)
-        payload = {
+
+        payload: Dict[str, object] = {
             "telemetry_id": uuid.uuid4().hex,
             "vehicle_id": self.vehicle_id,
             "number_plate": self.number_plate,
@@ -597,20 +623,56 @@ class VehicleSimulator:
             "timestamp_utc": utc_timestamp(),
             "status": status,
             "position": {
-                "lat": round(sample["lat"], 6),
-                "lon": round(sample["lon"], 6),
+                "lat": round(sample.get("lat", 0.0), 6),
+                "lon": round(sample.get("lon", 0.0), 6),
             },
-            "speed_kmh": round(sample["speed_kmh"], 1),
-            "heading_deg": round(sample["bearing"], 1),
-            "distance_travelled_m": round(sample["distance_travelled_m"], 1),
-            "distance_remaining_m": round(sample["distance_remaining_m"], 1),
+            "speed_kmh": round(sample.get("speed_kmh", 0.0), 1),
+            "heading_deg": round(sample.get("bearing", 0.0), 1),
+            "distance_travelled_m": round(sample.get("distance_travelled_m", 0.0), 1),
+            "distance_remaining_m": round(distance_remaining, 1),
             "progress": round(progress, 4),
-            "eta_seconds": round(sample["eta_seconds"], 1),
+            "eta_seconds": round(eta_seconds, 1),
             "stops": self.route_meta["stops"],
         }
+
         if self.fuel_profile["type"] == "electric":
             payload["battery_capacity"] = capacity_value
-            del payload["fuel_capacity"]
+            payload.pop("fuel_capacity", None)
+
+        return payload
+
+    def advance(self) -> Optional[Dict[str, object]]:
+        if self._cursor >= len(self.track):
+            if self._post_route_idle_steps > 0:
+                self._post_route_idle_steps -= 1
+                tail = self.track[-1]
+                idle_sample = {
+                    "lat": tail["lat"],
+                    "lon": tail["lon"],
+                    "bearing": tail.get("bearing", 0.0),
+                    "speed_kmh": 0.0,
+                    "distance_travelled_m": tail.get("distance_travelled_m", 0.0),
+                    "distance_remaining_m": 0.0,
+                    "progress": 1.0,
+                    "delta_m": 0.0,
+                    "eta_seconds": 0.0,
+                }
+                return self._build_payload(idle_sample, "idle")
+            return None
+        sample = self.track[self._cursor]
+        self._cursor += 1
+        delta_m = sample.get("delta_m", 0.0)
+        delta_km = delta_m / 1000.0
+        if delta_km > 0:
+            self.odometer_km += delta_km
+            consumed = delta_km * self.energy_consumption_per_km
+            consumed = min(consumed, self.energy_level)
+            self.energy_level = max(0.0, self.energy_level - consumed)
+            self.co2_emission_kg += consumed * self.co2_per_unit
+        status = "arrived" if self._cursor >= len(self.track) else "en_route"
+        payload = self._build_payload(sample, status)
+        if status == "arrived":
+            self._post_route_idle_steps = random.randint(4, 6)
         return payload
 
 
@@ -618,6 +680,18 @@ def setup_mqtt_client(config: Config) -> mqtt.Client:
     client = mqtt.Client(client_id=f"simulator-{uuid.uuid4().hex[:8]}")
     if config.mqtt_username:
         client.username_pw_set(config.mqtt_username, config.mqtt_password)
+
+    max_inflight = max(20, config.vehicle_count * 2)
+    client.max_inflight_messages_set(max_inflight)
+    client.max_queued_messages_set(max(200, config.vehicle_count * 6))
+    client.reconnect_delay_set(min_delay=1, max_delay=12)
+
+    def handle_disconnect(_client: mqtt.Client, _userdata, rc: int) -> None:
+        if rc != 0:
+            print(f"MQTT client disconnected unexpectedly (rc={rc}); attempting to reconnect.", flush=True)
+
+    client.on_disconnect = handle_disconnect
+
     attempt = 0
     while attempt < 5:
         try:
@@ -630,7 +704,7 @@ def setup_mqtt_client(config: Config) -> mqtt.Client:
                 f"MQTT connection attempt {attempt} to {config.mqtt_host}:{config.mqtt_port} failed: {exc}",
                 flush=True,
             )
-            time.sleep(2)
+            time.sleep(1 + attempt)
     raise RuntimeError("Unable to establish MQTT connection after multiple attempts")
 
 
@@ -679,7 +753,12 @@ def main() -> None:
                     if payload is None:
                         continue
                 message = json.dumps(payload, separators=(",", ":"), ensure_ascii=True)
-                client.publish(config.mqtt_topic, payload=message, qos=0, retain=False)
+                publish_result = client.publish(config.mqtt_topic, payload=message, qos=0, retain=False)
+                if publish_result.rc != mqtt.MQTT_ERR_SUCCESS:
+                    print(
+                        f"[{vehicle.vehicle_id}] MQTT publish failed with rc={publish_result.rc}",
+                        flush=True,
+                    )
                 position = payload["position"]
                 if payload["fuel_type"] == "electric":
                     energy_label = f"energy={payload['fuel_level_percent']:.1f}%"
@@ -693,9 +772,12 @@ def main() -> None:
                     flush=True,
                 )
             elapsed = time.time() - loop_start
-            sleep_time = max(0.0, config.publish_interval - elapsed)
-            if sleep_time > 0:
-                time.sleep(sleep_time)
+            base_sleep = max(0.0, config.publish_interval - elapsed)
+            if base_sleep > 0:
+                jitter = 0.0
+                if config.publish_jitter > 0.0:
+                    jitter = random.uniform(-config.publish_jitter, config.publish_jitter)
+                time.sleep(max(0.0, base_sleep + jitter))
     except KeyboardInterrupt:
         print("Simulation interrupted by user.", flush=True)
     finally:

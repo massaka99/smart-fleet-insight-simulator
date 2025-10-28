@@ -34,9 +34,10 @@ services:
       MQTT_HOST: mosquitto
       MQTT_TOPIC: fleet/telemetry
       OSRM_URL: http://osrm-denmark:5000
-      VEHICLE_COUNT: "100"
+      VEHICLE_COUNT: "50"
       ROUTE_MIN_STOPS: "2"
-      ROUTE_MAX_STOPS: "3"
+      ROUTE_MAX_STOPS: "2"
+      PUBLISH_INTERVAL_SECONDS: "2.0"
     networks:
       - smartfleet_shared
       - default
