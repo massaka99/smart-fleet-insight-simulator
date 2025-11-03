@@ -92,7 +92,7 @@ FUEL_PROFILES = [
         "unit": "L",
         "capacity": 650.0,
         "consumption_per_km": 0.32,
-        "co2_per_unit": 2.64,  # kg CO2 pr. liter diesel
+        "co2_per_unit": 2.64,
     },
     {
         "type": "electric",
