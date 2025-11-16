@@ -180,19 +180,31 @@ def sample_preferred_speed(min_speed: float, max_speed: float) -> float:
 
     preferred_low = max(min_clamped, 50.0)
     preferred_high = min(max_clamped, 80.0)
+    high_range_available = preferred_high > preferred_low
 
-    if preferred_high > preferred_low and random.random() < 0.8:
-        mode = (preferred_low + preferred_high) * 0.5
+    if high_range_available and random.random() < 0.93:
+        mode = preferred_high - (preferred_high - preferred_low) * 0.25
         sample = random.triangular(preferred_low, preferred_high, mode)
     else:
-        mode = (min_clamped + max_clamped) * 0.5
+        mode = (min_clamped + max_clamped) * 0.65
         sample = random.triangular(min_clamped, max_clamped, mode)
 
     return max(min_clamped, min(max_clamped, sample))
 
 
 def route_signature(stops: List[Dict[str, float]]) -> str:
-    return " -> ".join(stop["name"] for stop in stops)
+    parts: List[str] = []
+    for index, stop in enumerate(stops):
+        name_raw = stop.get("name") or stop.get("label") or f"stop-{index + 1}"
+        name = str(name_raw).strip().lower()
+        try:
+            lat = float(stop.get("lat", stop.get("latitude")))
+            lon = float(stop.get("lon", stop.get("longitude")))
+        except (TypeError, ValueError):
+            lat = float(index)
+            lon = float(index)
+        parts.append(f"{name or f'stop-{index + 1}'}@{lat:.4f},{lon:.4f}")
+    return " | ".join(parts)
 
 
 def build_direct_coordinates(

@@ -12,7 +12,18 @@ from .telemetry import VehicleSimulator
 class RouteCommandDispatcher:
     def __init__(self, config: Config, vehicles: Dict[str, VehicleSimulator]):
         self._config = config
-        self._vehicles = vehicles
+        self._vehicles_by_id: Dict[str, VehicleSimulator] = {}
+        self._vehicles_by_plate: Dict[str, VehicleSimulator] = {}
+        for vehicle in vehicles.values():
+            self._index_vehicle(vehicle)
+
+    def _index_vehicle(self, vehicle: VehicleSimulator) -> None:
+        vehicle_key = (vehicle.vehicle_id or "").strip().lower()
+        if vehicle_key:
+            self._vehicles_by_id[vehicle_key] = vehicle
+        plate_key = (vehicle.number_plate or "").strip().lower()
+        if plate_key:
+            self._vehicles_by_plate[plate_key] = vehicle
 
     def handle_message(self, _client: mqtt.Client, _userdata, message: mqtt.MQTTMessage) -> None:
         topic = message.topic or ""
@@ -51,20 +62,19 @@ class RouteCommandDispatcher:
                         return value
             return default
 
-        vehicle_id = str(
+        raw_vehicle_id = str(
             _read_key("vehicle_id", "vehicleId", "external_id", "externalId", default="") or ""
         ).strip()
-        license_plate = str(_read_key("license_plate", "licensePlate", default="") or "").strip()
+        vehicle_id = raw_vehicle_id.lower()
+        license_plate_raw = str(_read_key("license_plate", "licensePlate", default="") or "").strip()
+        license_plate = license_plate_raw.lower()
 
-        vehicle = self._vehicles.get(vehicle_id) if vehicle_id else None
+        vehicle = self._vehicles_by_id.get(vehicle_id) if vehicle_id else None
         if not vehicle and license_plate:
-            vehicle = next(
-                (candidate for candidate in self._vehicles.values() if candidate.number_plate == license_plate),
-                None,
-            )
+            vehicle = self._vehicles_by_plate.get(license_plate)
         if not vehicle:
             print(
-                f"[command] No vehicle matched id={vehicle_id!r} plate={license_plate!r}; ignoring route update.",
+                f"[command] No vehicle matched id={raw_vehicle_id!r} plate={license_plate_raw!r}; ignoring route update.",
                 flush=True,
             )
             return

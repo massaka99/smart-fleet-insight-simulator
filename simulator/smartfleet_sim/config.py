@@ -45,16 +45,16 @@ class Config:
         max_stops = max(min_stops, min(raw_max_stops, max_waypoints))
 
         try:
-            publish_interval = float(os.getenv("PUBLISH_INTERVAL_SECONDS", "1.0"))
+            publish_interval = float(os.getenv("PUBLISH_INTERVAL_SECONDS", "0.25"))
         except (TypeError, ValueError):
-            publish_interval = 1.0
-        publish_interval = max(0.2, publish_interval)
+            publish_interval = 0.25
+        publish_interval = max(0.1, publish_interval)
 
         try:
-            publish_jitter = float(os.getenv("PUBLISH_JITTER_SECONDS", "0.15"))
+            publish_jitter = float(os.getenv("PUBLISH_JITTER_SECONDS", "0.02"))
         except (TypeError, ValueError):
-            publish_jitter = 0.15
-        publish_jitter = max(0.0, min(publish_jitter, publish_interval * 0.5))
+            publish_jitter = 0.02
+        publish_jitter = max(0.0, min(publish_jitter, publish_interval * 0.4))
 
         vehicle_count = int(os.getenv("VEHICLE_COUNT", "3"))
         vehicle_count = max(1, vehicle_count)
