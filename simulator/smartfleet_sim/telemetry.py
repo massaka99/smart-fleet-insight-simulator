@@ -24,9 +24,10 @@ from .routes import (
     sample_preferred_speed,
     wait_for_osrm,
 )
-from .utils import utc_timestamp
+from .utils import haversine_m, utc_timestamp
 
 ACTIVE_ROUTE_SIGNATURES: set[str] = set()
+MANUAL_ROUTE_SNAP_TOLERANCE_M = max(5.0, float(os.getenv("MANUAL_ROUTE_SNAP_TOLERANCE_M", "65")))
 
 
 class VehicleSimulator:
@@ -72,6 +73,38 @@ class VehicleSimulator:
         lat = max(-90.0, min(90.0, lat))
         lon = max(-180.0, min(180.0, lon))
         return {"name": name.strip() or f"Stop {index + 1}", "lat": lat, "lon": lon}
+
+    def _current_coordinates(self) -> Optional[Tuple[float, float]]:
+        with self._lock:
+            if not self.track:
+                return None
+            if self._cursor > 0:
+                index = min(self._cursor - 1, len(self.track) - 1)
+            else:
+                index = 0
+            sample = self.track[index]
+            lat = sample.get("lat")
+            lon = sample.get("lon")
+            if lat is None or lon is None:
+                return None
+            return float(lat), float(lon)
+
+    def _ensure_current_position_in_route(self, stops: List[Dict[str, float]]) -> List[Dict[str, float]]:
+        if not stops:
+            return stops
+        current = self._current_coordinates()
+        if current is None:
+            return stops
+        first = stops[0]
+        distance_to_first = haversine_m(current[0], current[1], first["lat"], first["lon"])
+        if not math.isfinite(distance_to_first) or distance_to_first <= MANUAL_ROUTE_SNAP_TOLERANCE_M:
+            return stops
+        injected = {
+            "name": "Current position",
+            "lat": current[0],
+            "lon": current[1],
+        }
+        return [injected] + stops
 
     def _release_current_signature(self) -> None:
         if self.route_signature:
@@ -200,6 +233,7 @@ class VehicleSimulator:
             raise ValueError("Manual route requires at least two stops")
 
         normalized_stops = [self._normalize_stop(stop, index) for index, stop in enumerate(stops)]
+        normalized_stops = self._ensure_current_position_in_route(normalized_stops)
         signature = route_signature(normalized_stops)
 
         metadata: Dict[str, object] = {"issued_at_utc": utc_timestamp()}
