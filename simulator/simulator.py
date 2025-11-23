@@ -4,7 +4,7 @@ import os
 import random
 import sys
 
-from smartfleet_sim import Config, MqttPublisher, VehicleFleet, load_driver_registry
+from smartfleet_sim import Config, MqttPublisher, VehicleFleet
 from smartfleet_sim.commands import RouteCommandDispatcher
 
 
@@ -22,9 +22,8 @@ def main() -> None:
     config = Config.from_env()
     seed_random_generator()
 
-    drivers = load_driver_registry(config.driver_assignments_path)
     publisher = MqttPublisher(config)
-    fleet = VehicleFleet(config, publisher, drivers)
+    fleet = VehicleFleet(config, publisher)
 
     if not fleet.vehicles:
         print("No vehicles initialised; exiting.", flush=True)

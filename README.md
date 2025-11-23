@@ -1,6 +1,6 @@
-# smart-fleet-insight-backend
+# smart-fleet-insight-simulator
 
-Backend stack for the Smart Fleet Insight simulator.
+MQTT + OSRM stack for the Smart Fleet Insight telemetry simulator.
 
 ## 1. Prepare the Denmark OSRM dataset (run once)
 
@@ -30,19 +30,20 @@ docker compose up --build
 
 Services launched:
 
-- **mosquitto** � MQTT broker on `localhost:1883` (TCP) and `localhost:9001` (WebSocket).
-- **osrm** � Denmark OSRM router on `http://localhost:5001`.
-- **simulator** � Publishes telemetry to `fleet/telemetry` every second by default.
+- **mosquitto** - MQTT broker on `localhost:1883` (TCP) and `localhost:9001` (WebSocket).
+- **osrm** - Denmark OSRM router on `http://localhost:5001`.
+- **simulator** - Publishes telemetry to `fleet/telemetry` every 2 seconds by default.
 
 ## 3. Adjust simulator behaviour
 
 All knobs live in `docker-compose.yml` under the `simulator` service:
 
-- `VEHICLE_COUNT` – number of concurrent trucks (default 100).
-- `ROUTE_MIN_STOPS` / `ROUTE_MAX_STOPS` – number of Danish stops per trip.
+- `VEHICLE_COUNT` - number of concurrent trucks (default 10).
+- `ROUTE_MIN_STOPS` / `ROUTE_MAX_STOPS` - number of Danish stops per trip (defaults to 2/2; capped by `ROUTE_WAYPOINT_CAP`).
 - `PUBLISH_INTERVAL_SECONDS`, `MIN_SPEED_KMH` (default 0), `MAX_SPEED_KMH` (default 80), `IDLE_PROBABILITY` (chance a truck pauses for a tick; default 0.06), `VEHICLE_ID_*`, etc.
-- `PUBLISH_WORKERS` – optional worker pool size for the threaded telemetry generator (defaults to `min(cpu*2, VEHICLE_COUNT)`).
-- `DRIVER_ASSIGNMENTS_FILE` – optional path to a JSON file mapping `vehicle_id` to real driver accounts (see below).
+- `PUBLISH_WORKERS` - optional worker pool size for the threaded telemetry generator (defaults to `min(cpu*2, VEHICLE_COUNT)`).
+- `DRIVER_ASSIGNMENTS_FILE` - optional path to a JSON file mapping `vehicle_id` to real driver accounts (see below).
+- `MANUAL_ROUTE_SNAP_TOLERANCE_M` - radius for snapping manual routes to the current position (default 65 m).
 
 Routes are generated solely from a curated list of Danish cities and never overlap two vehicles at the same time. The simulator internals now live in the `smartfleet_sim/` package with dedicated modules for configuration, routing/OSRM calls, MQTT publishing, and telemetry generation so the pieces can be unit tested individually.
 
@@ -92,22 +93,9 @@ Each message on `fleet/telemetry` is JSON. Example:
 
 Electric trucks emit the same schema with `fuel_unit = "kWh"` and `co2_emission_kg = 0`.
 
-## 5. Driver assignments
+## 5. Testing
 
-To keep the backend’s driver table in sync with simulated vehicles, provide a JSON mapping via `DRIVER_ASSIGNMENTS_FILE`. Both list and object formats are accepted:
-
-```json
-[
-  { "vehicle_id": "VEH-001", "user_id": 10 },
-  { "vehicle_id": "VEH-002", "user_id": 11, "email": "driver@example.com" }
-]
-```
-
-When present, the simulator attaches the `driver` payload shown above so the backend automatically binds the referenced `user_id` to the vehicle upon ingesting telemetry.
-
-## 6. Testing
-
-The simulator package now ships with pytest-based unit tests that cover the driver registry and telemetry payload generation. Install deps and run:
+The simulator package ships with pytest-based unit tests covering telemetry generation. Install deps and run:
 
 ```bash
 cd simulator

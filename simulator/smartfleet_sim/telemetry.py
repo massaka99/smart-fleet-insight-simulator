@@ -10,7 +10,6 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Dict, List, Optional, Tuple
 
 from .config import Config
-from .drivers import DriverProfile, DriverRegistry
 from .mqtt import MqttPublisher
 from .routes import (
     TRUCK_BRANDS,
@@ -27,7 +26,12 @@ from .routes import (
 from .utils import haversine_m, utc_timestamp
 
 ACTIVE_ROUTE_SIGNATURES: set[str] = set()
-MANUAL_ROUTE_SNAP_TOLERANCE_M = max(5.0, float(os.getenv("MANUAL_ROUTE_SNAP_TOLERANCE_M", "65")))
+BORNHOLM_LAT_RANGE = (54.9, 55.3)
+BORNHOLM_LON_RANGE = (14.0, 15.2)
+
+
+def is_on_bornholm(lat: float, lon: float) -> bool:
+    return BORNHOLM_LAT_RANGE[0] <= lat <= BORNHOLM_LAT_RANGE[1] and BORNHOLM_LON_RANGE[0] <= lon <= BORNHOLM_LON_RANGE[1]
 
 
 class VehicleSimulator:
@@ -35,7 +39,6 @@ class VehicleSimulator:
         self,
         vehicle_id: str,
         config: Config,
-        driver: Optional[DriverProfile] = None,
         fuel_profile: Optional[Dict[str, float]] = None,
     ):
         self.vehicle_id = vehicle_id
@@ -53,12 +56,15 @@ class VehicleSimulator:
         self.energy_capacity = float(self.fuel_profile["capacity"])
         self.energy_consumption_per_km = float(self.fuel_profile["consumption_per_km"])
         self.co2_per_unit = float(self.fuel_profile["co2_per_unit"])
-        self.energy_level = self.energy_capacity * random.uniform(0.6, 0.95)
+        low_fuel_bias = random.random()
+        if low_fuel_bias < 0.35:
+            # Start some vehicles in a low-fuel state to trigger alerts.
+            self.energy_level = self.energy_capacity * random.uniform(0.08, 0.22)
+        else:
+            self.energy_level = self.energy_capacity * random.uniform(0.6, 0.95)
         self.odometer_km = random.uniform(180_000.0, 620_000.0)
         self.co2_emission_kg = 0.0
-        self.driver_profile = driver
         self._lock = threading.Lock()
-        self._last_route_source = "auto"
         self.reset()
 
     @staticmethod
@@ -72,6 +78,8 @@ class VehicleSimulator:
         lon = float(longitude_raw)
         lat = max(-90.0, min(90.0, lat))
         lon = max(-180.0, min(180.0, lon))
+        if is_on_bornholm(lat, lon):
+            raise ValueError("Routes to or from Bornholm are not supported in the simulator.")
         return {"name": name.strip() or f"Stop {index + 1}", "lat": lat, "lon": lon}
 
     def _current_coordinates(self) -> Optional[Tuple[float, float]]:
@@ -97,7 +105,8 @@ class VehicleSimulator:
             return stops
         first = stops[0]
         distance_to_first = haversine_m(current[0], current[1], first["lat"], first["lon"])
-        if not math.isfinite(distance_to_first) or distance_to_first <= MANUAL_ROUTE_SNAP_TOLERANCE_M:
+        tolerance_m = self.config.manual_route_snap_tolerance_m
+        if not math.isfinite(distance_to_first) or distance_to_first <= tolerance_m:
             return stops
         injected = {
             "name": "Current position",
@@ -131,15 +140,10 @@ class VehicleSimulator:
         try:
             route_data = fetch_route(self.config.osrm_url, stops)
         except Exception as exc:
-            print(f"[{self.vehicle_id}] Route fetch failed: {exc}. Falling back to direct interpolation.", flush=True)
+            raise RuntimeError(f"Route fetch failed: {exc}") from exc
 
         if route_data is None:
-            coordinates, distance_m = build_direct_coordinates(stops)
-            route_data = {
-                "coordinates": coordinates,
-                "distance_m": distance_m,
-                "summary": " -> ".join(stop["name"] for stop in stops),
-            }
+            raise RuntimeError("Route fetch returned no data")
 
         distance_m = float(route_data.get("distance_m", 0.0))
         track = build_track(
@@ -179,7 +183,6 @@ class VehicleSimulator:
         signature: str,
         *,
         metadata: Optional[Dict[str, object]] = None,
-        source: str,
     ) -> None:
         with self._lock:
             self.route_meta = route_meta
@@ -189,7 +192,6 @@ class VehicleSimulator:
             self._cursor = 0
             self._post_route_idle_steps = 0
             self.route_signature = signature
-            self._last_route_source = source
 
     def reset(self) -> None:
         attempts = 0
@@ -202,8 +204,9 @@ class VehicleSimulator:
             with self._lock:
                 self._release_current_signature()
                 ACTIVE_ROUTE_SIGNATURES.add(signature)
-                if self.energy_level < self.energy_capacity * 0.2:
-                    self.energy_level = self.energy_capacity * random.uniform(0.75, 0.95)
+                if self.energy_level < self.energy_capacity * 0.05:
+                    # Only bump if critically low; otherwise keep the low start to surface alerts.
+                    self.energy_level = self.energy_capacity * random.uniform(0.15, 0.25)
 
             try:
                 route_meta, track = self._generate_route(normalized_stops)
@@ -215,7 +218,7 @@ class VehicleSimulator:
                 time.sleep(1)
                 continue
 
-            self._apply_route(route_meta, track, signature, source="auto")
+            self._apply_route(route_meta, track, signature)
             return
 
         raise RuntimeError(f"{self.vehicle_id}: unable to prepare route after multiple attempts")
@@ -264,12 +267,15 @@ class VehicleSimulator:
                 ACTIVE_ROUTE_SIGNATURES.discard(signature)
             raise
 
-        self._apply_route(route_meta, track, signature, source="manual", metadata=metadata)
+        self._apply_route(route_meta, track, signature, metadata=metadata)
 
     def _build_payload(self, sample: Dict[str, float], status: str) -> Dict[str, object]:
         progress = sample.get("progress", 0.0)
         distance_remaining = sample.get("distance_remaining_m", 0.0)
         eta_seconds = sample.get("eta_seconds", 0.0)
+        live_speed = sample.get("speed_kmh", 0.0)
+        if distance_remaining > 0 and isinstance(live_speed, (int, float)) and live_speed > 3.0:
+            eta_seconds = distance_remaining / (live_speed / 3.6)
         energy_percent = (self.energy_level / self.energy_capacity * 100.0) if self.energy_capacity else 0.0
         capacity_value = round(self.energy_capacity, 1)
 
@@ -308,9 +314,6 @@ class VehicleSimulator:
         if self.fuel_profile["type"] == "electric":
             payload["battery_capacity"] = capacity_value
             payload.pop("fuel_capacity", None)
-
-        if self.driver_profile:
-            payload["driver"] = self.driver_profile.to_payload()
 
         return payload
 
@@ -365,10 +368,9 @@ class VehicleSimulator:
 
 
 class VehicleFleet:
-    def __init__(self, config: Config, publisher: MqttPublisher, drivers: DriverRegistry):
+    def __init__(self, config: Config, publisher: MqttPublisher):
         self.config = config
         self.publisher = publisher
-        self._driver_registry = drivers
         self._vehicles = self._create_vehicles()
         self._executor = ThreadPoolExecutor(max_workers=max(1, config.fleet_workers))
         self._stop = threading.Event()
@@ -387,10 +389,9 @@ class VehicleFleet:
             custom_id = os.getenv(f"VEHICLE_ID_{idx + 1}")
             vehicle_id = (custom_id or f"VEH-{idx + 1:03d}").strip()
             try:
-                driver = self._driver_registry.lookup(vehicle_id)
                 preferred_fuel = fuel_plan[idx] if idx < len(fuel_plan) else None
                 fuel_profile = choose_fuel_profile(preferred_fuel)
-                simulator = VehicleSimulator(vehicle_id, self.config, driver=driver, fuel_profile=fuel_profile)
+                simulator = VehicleSimulator(vehicle_id, self.config, fuel_profile=fuel_profile)
                 vehicles.append(simulator)
             except Exception as exc:
                 print(f"Failed to initialise {vehicle_id}: {exc}", flush=True)

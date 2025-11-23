@@ -23,61 +23,81 @@ class Config:
     min_route_stops: int
     max_route_stops: int
     fleet_workers: int
-    driver_assignments_path: Optional[str]
+    manual_route_snap_tolerance_m: float
+
+    @staticmethod
+    def _required_int(key: str, *, min_value: Optional[int] = None, max_value: Optional[int] = None) -> int:
+        raw = os.getenv(key)
+        if raw is None or str(raw).strip() == "":
+            raise RuntimeError(f"Missing required environment variable: {key}")
+        try:
+            value = int(raw)
+        except (TypeError, ValueError) as exc:
+            raise RuntimeError(f"Invalid integer for {key}: {raw!r}") from exc
+        if min_value is not None and value < min_value:
+            raise RuntimeError(f"{key} must be >= {min_value}")
+        if max_value is not None and value > max_value:
+            raise RuntimeError(f"{key} must be <= {max_value}")
+        return value
+
+    @staticmethod
+    def _required_float(
+        key: str, *, min_value: Optional[float] = None, max_value: Optional[float] = None
+    ) -> float:
+        raw = os.getenv(key)
+        if raw is None or str(raw).strip() == "":
+            raise RuntimeError(f"Missing required environment variable: {key}")
+        try:
+            value = float(raw)
+        except (TypeError, ValueError) as exc:
+            raise RuntimeError(f"Invalid number for {key}: {raw!r}") from exc
+        if min_value is not None and value < min_value:
+            raise RuntimeError(f"{key} must be >= {min_value}")
+        if max_value is not None and value > max_value:
+            raise RuntimeError(f"{key} must be <= {max_value}")
+        return value
 
     @classmethod
     def from_env(cls) -> "Config":
-        min_speed = float(os.getenv("MIN_SPEED_KMH", "0.0"))
-        max_speed = float(os.getenv("MAX_SPEED_KMH", "80.0"))
+        # Speed limits
+        min_speed = cls._required_float("MIN_SPEED_KMH", min_value=0.0)
+        max_speed = cls._required_float("MAX_SPEED_KMH", min_value=0.0)
         if max_speed <= min_speed:
-            max_speed = min_speed + 5.0
+            raise RuntimeError("MAX_SPEED_KMH must be greater than MIN_SPEED_KMH")
 
-        try:
-            idle_probability = float(os.getenv("IDLE_PROBABILITY", "0.06"))
-        except (TypeError, ValueError):
-            idle_probability = 0.06
-        idle_probability = max(0.0, min(idle_probability, 0.5))
+        # Route sizing
+        raw_min_stops = cls._required_int("ROUTE_MIN_STOPS", min_value=2)
+        raw_max_stops = cls._required_int("ROUTE_MAX_STOPS", min_value=2)
+        waypoint_cap = cls._required_int("ROUTE_WAYPOINT_CAP", min_value=2)
+        min_stops = min(raw_min_stops, waypoint_cap)
+        max_stops = min(max(raw_max_stops, min_stops), waypoint_cap)
 
-        raw_min_stops = int(os.getenv("ROUTE_MIN_STOPS", "2"))
-        raw_max_stops = int(os.getenv("ROUTE_MAX_STOPS", "4"))
-        max_waypoints = int(os.getenv("ROUTE_WAYPOINT_CAP", "500"))
-        min_stops = max(2, min(raw_min_stops, max_waypoints))
-        max_stops = max(min_stops, min(raw_max_stops, max_waypoints))
+        # Timing
+        publish_interval = cls._required_float("PUBLISH_INTERVAL_SECONDS", min_value=0.1)
+        publish_jitter = cls._required_float("PUBLISH_JITTER_SECONDS", min_value=0.0)
+        max_allowed_jitter = publish_interval * 0.4
+        if publish_jitter > max_allowed_jitter:
+            raise RuntimeError("PUBLISH_JITTER_SECONDS must be <= 40% of PUBLISH_INTERVAL_SECONDS")
 
-        try:
-            publish_interval = float(os.getenv("PUBLISH_INTERVAL_SECONDS", "0.25"))
-        except (TypeError, ValueError):
-            publish_interval = 0.25
-        publish_interval = max(0.1, publish_interval)
+        vehicle_count = cls._required_int("VEHICLE_COUNT", min_value=1)
+        idle_probability = cls._required_float("IDLE_PROBABILITY", min_value=0.0, max_value=0.5)
+        manual_route_snap_tolerance = cls._required_float(
+            "MANUAL_ROUTE_SNAP_TOLERANCE_M",
+            min_value=5.0,
+            max_value=2000.0,
+        )
 
-        try:
-            publish_jitter = float(os.getenv("PUBLISH_JITTER_SECONDS", "0.02"))
-        except (TypeError, ValueError):
-            publish_jitter = 0.02
-        publish_jitter = max(0.0, min(publish_jitter, publish_interval * 0.4))
-
-        vehicle_count = int(os.getenv("VEHICLE_COUNT", "3"))
-        vehicle_count = max(1, vehicle_count)
-
-        fleet_workers = os.getenv("PUBLISH_WORKERS")
-        if fleet_workers is None:
-            cpu_hint = os.cpu_count() or 4
-            fleet_workers = min(max(2, cpu_hint * 2), vehicle_count)
-        else:
-            fleet_workers = max(1, int(fleet_workers))
-
-        driver_assignments = os.getenv("DRIVER_ASSIGNMENTS_FILE")
-        if driver_assignments:
-            driver_assignments = driver_assignments.strip() or None
+        # Worker pool: explicitly configured via compose
+        fleet_workers = cls._required_int("PUBLISH_WORKERS", min_value=1, max_value=vehicle_count)
 
         return cls(
             mqtt_host=os.getenv("MQTT_HOST", "mosquitto"),
-            mqtt_port=int(os.getenv("MQTT_PORT", "1883")),
-            mqtt_topic=os.getenv("MQTT_TOPIC", "fleet/telemetry"),
-            mqtt_command_topic=os.getenv("MQTT_COMMAND_TOPIC", "fleet/commands"),
+            mqtt_port=cls._required_int("MQTT_PORT", min_value=1, max_value=65535),
+            mqtt_topic=(os.getenv("MQTT_TOPIC") or "fleet/telemetry").strip() or "fleet/telemetry",
+            mqtt_command_topic=(os.getenv("MQTT_COMMAND_TOPIC") or "fleet/commands").strip(),
             mqtt_username=os.getenv("MQTT_USERNAME"),
             mqtt_password=os.getenv("MQTT_PASSWORD"),
-            osrm_url=os.getenv("OSRM_URL", "http://osrm-denmark:5000"),
+            osrm_url=(os.getenv("OSRM_URL") or "http://osrm-denmark:5000").rstrip("/"),
             vehicle_count=vehicle_count,
             publish_interval=publish_interval,
             publish_jitter=publish_jitter,
@@ -87,5 +107,5 @@ class Config:
             min_route_stops=min_stops,
             max_route_stops=max_stops,
             fleet_workers=fleet_workers,
-            driver_assignments_path=driver_assignments,
+            manual_route_snap_tolerance_m=manual_route_snap_tolerance,
         )

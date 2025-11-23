@@ -32,14 +32,21 @@ services:
       - osrm-denmark
     environment:
       MQTT_HOST: mosquitto
+      MQTT_PORT: "1883"
       MQTT_TOPIC: fleet/telemetry
       MQTT_COMMAND_TOPIC: fleet/commands
       OSRM_URL: http://osrm-denmark:5000
       VEHICLE_COUNT: "10"
+      PUBLISH_WORKERS: "10"
+      MIN_SPEED_KMH: "0"
+      MAX_SPEED_KMH: "80"
+      IDLE_PROBABILITY: "0.06"
       ROUTE_MIN_STOPS: "2"
       ROUTE_MAX_STOPS: "2"
+      ROUTE_WAYPOINT_CAP: "500"
       PUBLISH_INTERVAL_SECONDS: "2"
       PUBLISH_JITTER_SECONDS: "0.02"
+      MANUAL_ROUTE_SNAP_TOLERANCE_M: "65"
     networks:
       - smartfleet_shared
       - default

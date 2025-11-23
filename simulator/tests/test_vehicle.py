@@ -1,11 +1,8 @@
 from __future__ import annotations
 
-from typing import Dict
-
 import pytest
 
 from smartfleet_sim.config import Config
-from smartfleet_sim.drivers import DriverProfile
 from smartfleet_sim.telemetry import VehicleSimulator
 
 
@@ -27,7 +24,7 @@ def make_config() -> Config:
         min_route_stops=2,
         max_route_stops=2,
         fleet_workers=1,
-        driver_assignments_path=None,
+        manual_route_snap_tolerance_m=65.0,
     )
 
 
@@ -61,13 +58,9 @@ def stub_reset(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(VehicleSimulator, "reset", fake_reset, raising=False)
 
 
-def test_vehicle_payload_includes_driver(stub_reset: None) -> None:
-    driver = DriverProfile(user_id=42, email="driver@example.com", first_name="Linea", last_name="Larsen")
-    vehicle = VehicleSimulator("VEH-999", make_config(), driver=driver)
-
+def test_vehicle_payload_basic(stub_reset: None) -> None:
+    vehicle = VehicleSimulator("VEH-999", make_config())
     payload = vehicle.advance()
-
     assert payload is not None
-    assert payload["driver"]["user_id"] == 42
-    assert payload["driver"]["email"] == "driver@example.com"
-    assert payload["status"] == "arrived" or payload["status"] == "en_route"
+    assert payload["vehicle_id"] == "VEH-999"
+    assert payload["status"] in {"arrived", "en_route"}

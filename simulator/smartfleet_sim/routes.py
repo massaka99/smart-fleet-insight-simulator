@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import math
-import os
 import random
 import time
 from collections import OrderedDict
@@ -16,8 +15,7 @@ Coordinate = Tuple[float, float]
 
 SESSION = requests.Session()
 SESSION.headers.update({"User-Agent": "SmartFleetSimulator/1.0"})
-OSRM_FALLBACK_URL = os.getenv("OSRM_FALLBACK_URL", "https://router.project-osrm.org").strip()
-MAX_ROUTE_CACHE_SIZE = max(1, int(os.getenv("ROUTE_CACHE_MAX", "128")))
+MAX_ROUTE_CACHE_SIZE = 128
 ROUTE_CACHE: "OrderedDict[Tuple[str, str], Dict[str, object]]" = OrderedDict()
 
 DENMARK_WAYPOINTS = [
@@ -70,7 +68,6 @@ DENMARK_WAYPOINTS = [
     {"name": "Ikast", "lat": 56.1374, "lon": 9.1570},
     {"name": "Korsor", "lat": 55.3290, "lon": 11.1380},
     {"name": "Nakskov", "lat": 54.8300, "lon": 11.1370},
-    {"name": "Ronne", "lat": 55.1030, "lon": 14.7060},
     {"name": "Skaelskor", "lat": 55.2490, "lon": 11.2960},
     {"name": "Skive", "lat": 56.5650, "lon": 9.0170},
     {"name": "Skjern", "lat": 55.9500, "lon": 8.5000},
@@ -178,15 +175,20 @@ def sample_preferred_speed(min_speed: float, max_speed: float) -> float:
     min_clamped = max(0.0, min_speed)
     max_clamped = max(min_clamped + 1.0, max_speed)
 
-    preferred_low = max(min_clamped, 50.0)
-    preferred_high = min(max_clamped, 80.0)
+    preferred_low = max(min_clamped, max_clamped * 0.55)
+    preferred_high = max(max_clamped * 0.9, preferred_low + 5.0)
     high_range_available = preferred_high > preferred_low
 
-    if high_range_available and random.random() < 0.93:
-        mode = preferred_high - (preferred_high - preferred_low) * 0.25
-        sample = random.triangular(preferred_low, preferred_high, mode)
+    fast_bias = random.random()
+    if high_range_available and fast_bias < 0.82:
+        mode = max(preferred_high - (preferred_high - preferred_low) * 0.15, preferred_low)
+        sample = random.triangular(preferred_low, max_clamped, mode)
+    elif high_range_available and fast_bias < 0.97:
+        mode = max_clamped
+        ceiling = max_clamped * 1.05
+        sample = random.triangular(preferred_low, ceiling, mode)
     else:
-        mode = (min_clamped + max_clamped) * 0.65
+        mode = (min_clamped + max_clamped) * 0.7
         sample = random.triangular(min_clamped, max_clamped, mode)
 
     return max(min_clamped, min(max_clamped, sample))
@@ -278,20 +280,19 @@ def fetch_route(osrm_url: str, stops: List[Dict[str, float]]) -> Dict[str, objec
     if len(stops) < 2:
         raise ValueError("OSRM route requires at least two stops")
 
-    preferred_url = osrm_url.strip()
-    fallback_url = OSRM_FALLBACK_URL if OSRM_FALLBACK_URL and OSRM_FALLBACK_URL != preferred_url else ""
-    attempts = [candidate for candidate in (preferred_url, fallback_url) if candidate]
-
+    trimmed_url = osrm_url.strip()
+    if not trimmed_url:
+        raise RuntimeError("OSRM_URL must be provided")
+    attempts = 0
     last_error: Optional[Exception] = None
-    for attempt_url in attempts:
+    while attempts < 3:
         try:
-            return _request_osrm_route(attempt_url, stops)
-        except Exception as exc:  # noqa: BLE001
+            return _request_osrm_route(trimmed_url, stops)
+        except Exception as exc:  # noqa: PERF203
             last_error = exc
-            print(f"[route] OSRM request failed for {attempt_url}: {exc}", flush=True)
-    if last_error:
-        raise last_error
-    raise RuntimeError("OSRM route failed without a valid endpoint configured")
+            attempts += 1
+            time.sleep(0.25 * attempts)
+    raise last_error if last_error is not None else RuntimeError("Unable to fetch OSRM route after retries")
 
 
 def _request_osrm_route(osrm_url: str, stops: List[Dict[str, float]]) -> Dict[str, object]:
@@ -348,28 +349,29 @@ def _request_osrm_route(osrm_url: str, stops: List[Dict[str, float]]) -> Dict[st
             float(value) for value in leg_distances if isinstance(value, (int, float))
         )
 
-    route_invalid = len(coords) < 2 or geometry_distance_m <= 0.0 or not math.isfinite(geometry_distance_m)
-    if not route_invalid and direct_distance_m > 0.0:
+    missing_geometry = len(coords) < 2 or geometry_distance_m <= 0.0 or not math.isfinite(geometry_distance_m)
+    suspicious_geometry = False
+    if not missing_geometry and direct_distance_m > 0.0:
         ratio = geometry_distance_m / direct_distance_m
-        if ratio > 5.0 or ratio < 0.2:
-            route_invalid = True
+        suspicious_geometry = ratio > 12.0 or ratio < 0.35
 
-    if route_invalid:
-        coords, distance_m = build_direct_coordinates(stops)
-        duration_s = 0.0
+    if missing_geometry:
+        raise RuntimeError("OSRM response missing usable geometry")
+    candidates: List[float] = []
+    for candidate in (geometry_distance_m, annotation_distance, osrm_distance, direct_distance_m):
+        if isinstance(candidate, (int, float)) and math.isfinite(candidate) and candidate > 0.0:
+            candidates.append(float(candidate))
+    if not candidates:
+        raise RuntimeError("OSRM response did not include a usable distance value")
+    distance_m = candidates[0]
+    if suspicious_geometry and geometry_distance_m > 0.0:
+        distance_m = geometry_distance_m
         print(
-            f"OSRM returned implausible route for {signature}; using direct interpolation between stops.",
+            f"OSRM distance differed sharply from straight line for {signature}; "
+            "using geometry distance to stick to provided route.",
             flush=True,
         )
-    else:
-        candidates: List[float] = []
-        for candidate in (geometry_distance_m, annotation_distance, osrm_distance, direct_distance_m):
-            if isinstance(candidate, (int, float)) and math.isfinite(candidate) and candidate > 0.0:
-                candidates.append(float(candidate))
-        if not candidates:
-            raise RuntimeError("OSRM response did not include a usable distance value")
-        distance_m = candidates[0]
-        duration_s = float(route.get("duration", 0.0))
+    duration_s = float(route.get("duration", 0.0))
     summary = " -> ".join(stop["name"] for stop in stops)
     ROUTE_CACHE[cache_key] = {
         "coordinates": coords,
@@ -423,6 +425,8 @@ def build_track(
         scale = total_distance / computed_total
     scaled_distances = [distance * scale for distance in distances]
     base_speed_m_s = max(1.0, base_speed_kmh * 1000.0 / 3600.0)
+    speed_ceiling_kmh = max_speed_kmh + max(5.0, max_speed_kmh * 0.2)
+    overspeed_ceiling_kmh = max_speed_kmh + max(20.0, max_speed_kmh * 0.4)
     track: List[Dict[str, float]] = []
     cumulative_distance = 0.0
     for idx in range(len(route_coords) - 1):
@@ -442,8 +446,19 @@ def build_track(
             progress = min(1.0, distance_travelled / total_distance)
             distance_remaining = max(0.0, total_distance - distance_travelled)
             speed_m_s = step_distance / publish_interval
-            step_speed_kmh = (speed_m_s * 3.6) + random.uniform(-2.5, 2.5)
-            step_speed_kmh = min(max_speed_kmh, max(min_speed_kmh, step_speed_kmh))
+            speed_variation = random.uniform(-1.0, 6.0)
+            step_speed_kmh = (speed_m_s * 3.6) + speed_variation
+            if random.random() < 0.08:
+                step_speed_kmh += random.uniform(3.0, 12.0)
+            # Occasional aggressive bursts to test speeding alarms.
+            if random.random() < 0.25:
+                step_speed_kmh += random.uniform(8.0, 28.0)
+            capped_speed = max(min_speed_kmh, min(speed_ceiling_kmh, step_speed_kmh))
+            if capped_speed < step_speed_kmh:
+                # Allow rare overshoots beyond the normal ceiling to exercise alarms.
+                step_speed_kmh = min(overspeed_ceiling_kmh, step_speed_kmh)
+            else:
+                step_speed_kmh = capped_speed
             entry = {
                 "lat": lat,
                 "lon": lon,
