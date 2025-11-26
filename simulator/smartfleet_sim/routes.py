@@ -163,7 +163,7 @@ def choose_fuel_profile(preferred_type: Optional[str] = None) -> Dict[str, float
         selected = random.choice(FUEL_PROFILES)
     profile = selected.copy()
     profile["capacity"] *= random.uniform(0.92, 1.08)
-    profile["consumption_per_km"] *= random.uniform(0.95, 1.05)
+    profile["consumption_per_km"] *= random.uniform(1.1, 1.35)
     return profile
 
 
@@ -180,15 +180,15 @@ def sample_preferred_speed(min_speed: float, max_speed: float) -> float:
     high_range_available = preferred_high > preferred_low
 
     fast_bias = random.random()
-    if high_range_available and fast_bias < 0.82:
+    if high_range_available and fast_bias < 0.95:
         mode = max(preferred_high - (preferred_high - preferred_low) * 0.15, preferred_low)
         sample = random.triangular(preferred_low, max_clamped, mode)
-    elif high_range_available and fast_bias < 0.97:
+    elif high_range_available and fast_bias < 0.995:
         mode = max_clamped
-        ceiling = max_clamped * 1.05
+        ceiling = max_clamped * 1.12
         sample = random.triangular(preferred_low, ceiling, mode)
     else:
-        mode = (min_clamped + max_clamped) * 0.7
+        mode = (min_clamped + max_clamped) * 0.8
         sample = random.triangular(min_clamped, max_clamped, mode)
 
     return max(min_clamped, min(max_clamped, sample))
@@ -426,7 +426,7 @@ def build_track(
     scaled_distances = [distance * scale for distance in distances]
     base_speed_m_s = max(1.0, base_speed_kmh * 1000.0 / 3600.0)
     speed_ceiling_kmh = max_speed_kmh + max(5.0, max_speed_kmh * 0.2)
-    overspeed_ceiling_kmh = max_speed_kmh + max(20.0, max_speed_kmh * 0.4)
+    overspeed_ceiling_kmh = max_speed_kmh + 25.0
     track: List[Dict[str, float]] = []
     cumulative_distance = 0.0
     for idx in range(len(route_coords) - 1):
@@ -452,13 +452,8 @@ def build_track(
                 step_speed_kmh += random.uniform(3.0, 12.0)
             # Occasional aggressive bursts to test speeding alarms.
             if random.random() < 0.25:
-                step_speed_kmh += random.uniform(8.0, 28.0)
-            capped_speed = max(min_speed_kmh, min(speed_ceiling_kmh, step_speed_kmh))
-            if capped_speed < step_speed_kmh:
-                # Allow rare overshoots beyond the normal ceiling to exercise alarms.
-                step_speed_kmh = min(overspeed_ceiling_kmh, step_speed_kmh)
-            else:
-                step_speed_kmh = capped_speed
+                step_speed_kmh += random.uniform(8.0, 18.0)
+            step_speed_kmh = max(min_speed_kmh, min(overspeed_ceiling_kmh, step_speed_kmh))
             entry = {
                 "lat": lat,
                 "lon": lon,

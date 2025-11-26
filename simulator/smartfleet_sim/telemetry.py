@@ -59,7 +59,7 @@ class VehicleSimulator:
         low_fuel_bias = random.random()
         if low_fuel_bias < 0.35:
             # Start some vehicles in a low-fuel state to trigger alerts.
-            self.energy_level = self.energy_capacity * random.uniform(0.08, 0.22)
+            self.energy_level = max(self.energy_capacity * 0.05, self.energy_capacity * random.uniform(0.08, 0.22))
         else:
             self.energy_level = self.energy_capacity * random.uniform(0.6, 0.95)
         self.odometer_km = random.uniform(180_000.0, 620_000.0)
@@ -206,7 +206,7 @@ class VehicleSimulator:
                 ACTIVE_ROUTE_SIGNATURES.add(signature)
                 if self.energy_level < self.energy_capacity * 0.05:
                     # Only bump if critically low; otherwise keep the low start to surface alerts.
-                    self.energy_level = self.energy_capacity * random.uniform(0.15, 0.25)
+                    self.energy_level = max(self.energy_capacity * 0.05, self.energy_capacity * random.uniform(0.15, 0.25))
 
             try:
                 route_meta, track = self._generate_route(normalized_stops)
