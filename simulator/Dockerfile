@@ -5,6 +5,7 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
+COPY smartfleet_sim ./smartfleet_sim
 COPY simulator.py .
 
 CMD ["python", "simulator.py"]
