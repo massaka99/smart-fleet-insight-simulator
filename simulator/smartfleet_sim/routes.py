@@ -392,12 +392,7 @@ def _request_osrm_route(osrm_url: str, stops: List[Dict[str, float]]) -> Dict[st
 
 
 def build_track(
-    route_coords: List[Coordinate],
-    base_speed_kmh: float,
-    publish_interval: float,
-    osrm_distance_m: float,
-    min_speed_kmh: float,
-    max_speed_kmh: float,
+    route_coords: List[Coordinate], base_speed_kmh: float, publish_interval: float, osrm_distance_m: float, min_speed_kmh: float, max_speed_kmh: float,
     idle_probability: float,
 ) -> List[Dict[str, float]]:
     if len(route_coords) < 2:
@@ -450,7 +445,6 @@ def build_track(
             step_speed_kmh = (speed_m_s * 3.6) + speed_variation
             if random.random() < 0.08:
                 step_speed_kmh += random.uniform(3.0, 12.0)
-            # Occasional aggressive bursts to test speeding alarms.
             if random.random() < 0.25:
                 step_speed_kmh += random.uniform(8.0, 18.0)
             step_speed_kmh = max(min_speed_kmh, min(overspeed_ceiling_kmh, step_speed_kmh))

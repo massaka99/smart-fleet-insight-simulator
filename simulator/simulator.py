@@ -38,7 +38,6 @@ def main() -> None:
         )
 
         def handle_command_connect(client, _userdata, _flags, rc, properties=None):
-            # re-subscribe after every successful connect to survive MQTT reconnects
             if rc != 0:
                 print(
                     f"Command channel connection failed with code {rc}; will retry.",

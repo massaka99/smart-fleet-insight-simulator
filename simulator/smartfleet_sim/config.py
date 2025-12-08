@@ -59,20 +59,17 @@ class Config:
 
     @classmethod
     def from_env(cls) -> "Config":
-        # Speed limits
         min_speed = cls._required_float("MIN_SPEED_KMH", min_value=0.0)
         max_speed = cls._required_float("MAX_SPEED_KMH", min_value=0.0)
         if max_speed <= min_speed:
             raise RuntimeError("MAX_SPEED_KMH must be greater than MIN_SPEED_KMH")
 
-        # Route sizing
         raw_min_stops = cls._required_int("ROUTE_MIN_STOPS", min_value=2)
         raw_max_stops = cls._required_int("ROUTE_MAX_STOPS", min_value=2)
         waypoint_cap = cls._required_int("ROUTE_WAYPOINT_CAP", min_value=2)
         min_stops = min(raw_min_stops, waypoint_cap)
         max_stops = min(max(raw_max_stops, min_stops), waypoint_cap)
 
-        # Timing
         publish_interval = cls._required_float("PUBLISH_INTERVAL_SECONDS", min_value=0.1)
         publish_jitter = cls._required_float("PUBLISH_JITTER_SECONDS", min_value=0.0)
         max_allowed_jitter = publish_interval * 0.4
@@ -87,7 +84,6 @@ class Config:
             max_value=2000.0,
         )
 
-        # Worker pool: explicitly configured via compose
         fleet_workers = cls._required_int("PUBLISH_WORKERS", min_value=1, max_value=vehicle_count)
 
         return cls(
